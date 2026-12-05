@@ -69,7 +69,8 @@ def provider_projection(person):
     if any(not isinstance(item, str) for item in person.get("personal_emails") or []):
         raise ValueError("Unexpected personal email format")
     flags = ("email email_status email_domain_catchall email_domain_catchall_verdict email_from_customer "
-             "email_unsubscribed extrapolated_email_confidence revealed_for_current_team match_confidence")
+             "email_unsubscribed extrapolated_email_confidence revealed_for_current_team match_confidence "
+             "free_domain opted_out do_not_contact suppressed unsubscribed is_suppressed skipReason skip_reason")
     result = subset(person, "id name first_name last_name linkedin_url organization_id contact_id " + flags)
     result["organization"] = subset(person.get("organization"), "id name primary_domain website_url")
     result["employment_history"] = [subset(item, "current organization_id organization_name")

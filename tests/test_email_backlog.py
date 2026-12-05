@@ -273,6 +273,7 @@ class EmailBacklogTests(unittest.TestCase):
     def test_projection_preserves_negatives_and_does_not_export_unrelated_private_fields(self):
         value = provider(candidate())
         value.update(email_domain_catchall=True, email_domain_catchall_verdict="allow", phone_numbers=["private"],
+                     opted_out=True, do_not_contact=True, suppressed=True, free_domain=True,
                      email_unsubscribed=True, email_from_customer=True, extrapolated_email_confidence=0.9,
                      personal_emails=[value["email"], "unrelated@private.example"],
                      contact={"email_status": "unverified", "email_domain_catchall": True,
@@ -280,7 +281,8 @@ class EmailBacklogTests(unittest.TestCase):
                                                   "email_from_customer": True, "email_unsubscribed": True}]})
         result = provider_projection(value)
         for key in ("email_domain_catchall", "email_domain_catchall_verdict", "email_unsubscribed",
-                    "email_from_customer", "extrapolated_email_confidence"):
+                    "email_from_customer", "extrapolated_email_confidence", "free_domain",
+                    "opted_out", "do_not_contact", "suppressed"):
             self.assertEqual(result[key], value[key])
         self.assertEqual(result["contact"], value["contact"])
         self.assertNotIn("phone_numbers", result)
