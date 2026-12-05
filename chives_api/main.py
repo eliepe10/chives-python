@@ -191,6 +191,14 @@ def create_app(settings=None, *, start_worker=True):
             result.append({"name": path.name, "lead_count": len(records), "status_counts": counts})
         return {"campaigns": result}
 
+    @app.get("/api/v1/campaigns/{name}/ghl/status", dependencies=[Depends(require_session)])
+    def ghl_status(name: str):
+        from . import ghl
+        if name != ghl.CAMPAIGN:
+            raise HTTPException(404, "Integration not configured for this campaign.")
+        folder(name)
+        return JSONResponse(ghl.check(), headers={"Cache-Control": "no-store"})
+
     @app.get("/api/v1/campaigns/{name}/filters", dependencies=[Depends(require_session)])
     def filters(name: str, segment: str | None = None):
         segments = load_filter_segments(folder(name))
