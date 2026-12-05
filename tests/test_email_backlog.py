@@ -15,14 +15,15 @@ from chives_api.email_backlog import CAMPAIGN, provider_projection
 from connectors import chives_python_connector as device
 import source_leads
 import threshold_qual
+from outreach_fixtures import ticket
 
 FETCH_ENRICHMENT = source_leads.fetch_enrichment
 
 
 def candidate(number=0):
     return {"id": f"host-{number}", "token": f"reservation-{number}",
-            "name": f"Fixture Person {number}", "company": "Fixture Studio",
-            "apollo": f"{number:024x}", "employerWebsite": "https://example.org"}
+            "name": f"Fixture Person {number}", "company": f"Fixture Studio {number}",
+            "apollo": f"{number:024x}", "employerWebsite": f"https://fixture{number}.example.org"}
 
 
 def provider(value):
@@ -37,14 +38,17 @@ class EmailBacklogTests(unittest.TestCase):
     def prepare(self, count=2):
         self.campaign = self.root / CAMPAIGN
         self.campaign.mkdir()
+        policy = Path(__file__).resolve().parents[1] / CAMPAIGN / "sean_qualification_logic.md"
+        (self.campaign / "sean_qualification_logic.md").write_text(policy.read_text())
         self.roster = self.campaign / "leads.jsonl"
         self.roster.write_text('{"id":"untouched","qualification_status":"pending"}\n')
         self.original_roster = self.roster.read_bytes()
-        self.candidates = [candidate(n) for n in range(count)]
+        self.candidates = [ticket(self.campaign, candidate(n)) for n in range(count)]
         self.calls, self.paid, self.completions = [], [], []
         self.active = {}
         self.counts = {}
         self.acknowledged = {}
+        self.company_owners = {}
         key = self.root / "paired.key"
         key.write_text("offline-device-key")
         self.enterContext(patch.object(device, "KEY", key))
@@ -58,6 +62,13 @@ class EmailBacklogTests(unittest.TestCase):
     def host(self, operation, key, body):
         self.assertEqual(key, "offline-device-key")
         self.calls.append((operation, deepcopy(body)))
+        if operation == 'outreach-claim':
+            aliases=set(body['company_aliases'])
+            previous=next((owner for known,owner in self.company_owners.values() if aliases&known),None)
+            granted=previous is None or previous==body['owner']
+            if granted:self.company_owners[body['owner']]=(aliases,body['owner'])
+            return 200,dict(campaign=body['campaign'],owner=body['owner'],granted=granted,
+                            primary_contact_id=body['contact']['id'],company_key=body['contact']['campaign_company_key'],attempt_id=body['attempt_id'])
         job = body["job_id"]
         if operation == "email-open":
             return 200, {**body, "state": "open"}
@@ -87,7 +98,7 @@ class EmailBacklogTests(unittest.TestCase):
             return 200, {"job_id": job, "state": "completed", "visible_to_sean": self.counts.get(job, 0)}
         raise AssertionError(operation)
 
-    def lookup(self, person_id, *, name, organization_name, receipt_path):
+    def lookup(self, person_id, *, name, organization_name, receipt_path, authorization=None):
         value = {"apollo": person_id, "name": name, "company": organization_name,
                  "id": str(len(self.paid))}
         self.paid.append(value)
@@ -161,6 +172,43 @@ class EmailBacklogTests(unittest.TestCase):
         with patch.object(device, "host", side_effect=OSError("offline")):
             self.assertEqual(self.run_job()["status"], "paused")
         self.fetch.assert_not_called()
+
+    def test_shared_claim_outage_pauses_batch_without_reserving_more_people(self):
+        self.prepare(count=3)
+        original=self.host
+        def outage(op,key,body):
+            if op=='outreach-claim':return 503,{}
+            return original(op,key,body)
+        with patch.object(device,'host',side_effect=outage):
+            job=self.run_job(limit=3)
+        self.assertEqual(job['status'],'paused')
+        self.assertEqual(job['result']['processed'],1)
+        self.assertEqual(job['result']['lookups_attempted'],0)
+        self.assertEqual(len(self.candidates),2)
+        self.fetch.assert_not_called()
+
+    def test_missing_outreach_or_alternate_or_stale_policy_never_spends(self):
+        self.prepare(count=3)
+        self.candidates[0].pop("outreach_priority")
+        self.candidates[1]["campaign_contact_role"] = "alternate"
+        self.candidates[2]["outreach_policy_sha256"] = "0" * 64
+        job = self.run_job(limit=3)
+        self.assertEqual(job["result"]["lookups_attempted"], 0)
+        self.assertEqual(job["result"]["held"], 3)
+        self.fetch.assert_not_called()
+
+    def test_forged_priority_is_rederived_and_company_claim_prevents_other_contact(self):
+        self.prepare(count=3)
+        self.candidates[0]["outreach_evidence_status"] = "partner_attributed"
+        from outreach_policy import assessment_hash
+        self.candidates[0]["outreach_assessment_sha256"] = assessment_hash(self.candidates[0])
+        self.candidates[2]["company"] = self.candidates[1]["company"]
+        self.candidates[2]["employerWebsite"] = self.candidates[1]["employerWebsite"]
+        self.candidates[2] = ticket(self.campaign, self.candidates[2])
+        job = self.run_job(limit=3)
+        self.assertEqual(job["result"]["lookups_attempted"], 1)
+        self.assertEqual(job["result"]["held"], 2)
+        self.fetch.assert_called_once()
 
     def test_lost_completion_ack_resends_identical_payload_without_another_lookup(self):
         self.prepare(count=1)

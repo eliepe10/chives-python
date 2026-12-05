@@ -1,5 +1,68 @@
 # Development log
 
+## December 5, 2026 — Campaign outreach policy (staged 1.1.0)
+
+Implemented on the isolated `sean-outreach-priority` branch. Nothing from this
+change is deployed or installed, and no existing campaign data or client cards
+were modified. Sean's policy lives in the selected campaign Markdown with an
+explicit policy setting. Shared scoring and universal instructions remain generic;
+weights, mandatory criteria, threshold and numerical qualification are unchanged.
+
+Campaign-enabled structured research and saved leads carry `prioritize`, `review`
+or `hold`, a reader/topic/source/one-sentence reason, personal attribution and
+publication/project evidence. The server derives priority rather than trusting
+the model's proposal. Legacy, missing, stale or malformed evidence requires review
+without automatic research. Company aliases select one primary per campaign;
+other people remain separate alternates. Claims survive restart and prevent
+automatic switching to another contact or payment path.
+
+All local email entry points, including Full Cycle and hosted backlog, check
+current evidence, primary role and campaign policy before a paid attempt or
+budget increment. Raw Apollo helpers require campaign authorization. Sean's
+configured paired-host claim authority also coordinates the legacy hosted worker;
+outages fail closed. Existing verified emails and qualification are preserved
+when outreach is held. The standalone connector carries the exact campaign
+descriptor and complete decision/provenance fields for staged frontend enforcement.
+
+The matching frontend contract is in `OUTREACH-POLICY-INTEGRATION.md`; it was sent
+to the frontend chat with explicit instructions not to deploy or change cards.
+Offline regression checks cover unchanged scoring and unrelated campaigns, all
+priority branches, one primary with retained alternates, every email path,
+legacy/stale evidence, source-helper bypass and shared-claim outages. No live
+provider requests, production jobs, service restart or connector install occurred.
+
+Replay/history hardening adds a durable attempt ID echoed by the shared host,
+separate original local/hosted/Apollo identifiers and backlog job/reservation
+binding. Lost claim ACKs retain a pending company claim and reuse the same ID
+before any paid-email intent. Raw authorization is single-use. Historical local
+attempts are checked before a different contact/path can spend; compact sync also
+carries bounded attempt history for host reconciliation without exposing paths.
+The host must reconcile a complete policy-bearing roster before enabling new
+legacy/backlog spending. These are staged protocol changes, not a production
+migration. **98 repository tests pass offline** with actual sockets prohibited.
+
+The staged frontend passed 17 offline host suites against `2b65583`, covering
+priority/primary exclusions, forged or stale proof, cross-path duplicate spend,
+attempt/reservation validation, historical failures and preservation of existing
+cards and scores. Follow-up integration adds an explicit bounded cached-assessment
+transfer for original hosted IDs, with expected-revision acknowledgement to block
+superseded pages. It does not export/research missing inventory or run automatically.
+Name/company-only provider matches now strengthen the existing company aliases
+and rebind the assessment hash when Apollo first returns an ID. Saved verified
+email reuse still makes no repeated request. **102 local repository tests pass
+offline** against Python commit `1267cfa`.
+
+Final compatibility passed **19 offline hosted suites** against that exact Python
+revision, including clean-patch reproduction (hosted staging commit `2970b40`).
+Checks cover UUID-only lookup and same-owner identity strengthening, cached-email
+reuse without another request, revision-checked atomic stale-page rejection,
+100-row/512 KiB transfer boundaries, and preservation of existing card bodies,
+versions and qualification. A staged host display-length mismatch was corrected
+without weakening full-text privacy checks. Legacy records without matched cached
+assessments remain blocked. The frontend chat retains the matching patch and QA
+report. No production access, deployment, installation, paid calls, backfill or
+existing-card changes occurred during this implementation and compatibility QA.
+
 ## December 5, 2026 — Existing hosted email backlog (1.0.5)
 
 The older hosted email inventory was separate from the iMac campaign roster and

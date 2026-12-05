@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from lead_regulator import load_leads, save_leads
 import source_leads
+from outreach_policy import email_lock, load_policy, refresh, eligible, authorize, strengthen_claim, OutreachBlocked
 
 
 class EmailDeliveryBlocked(RuntimeError):
@@ -45,6 +46,11 @@ class EmailBudget:
 
 def ensure_work_email(campaign_dir, lead, budget):
     """Try once per qualified person; preserve scoring if email is unavailable."""
+    with email_lock(campaign_dir):
+        return _ensure_work_email(campaign_dir, lead, budget)
+
+
+def _ensure_work_email(campaign_dir, lead, budget):
     path = Path(campaign_dir) / "leads.jsonl"
     records = load_leads(path)
     identity = lead.get("id") or lead.get("apollo_id")
@@ -57,6 +63,14 @@ def ensure_work_email(campaign_dir, lead, budget):
     if row.get("qualification_status") != "qualified":
         print('DEV: email_delivery says: "Research has not qualified this person. No email credits used."')
         return {"status": "not_qualified", "attempts": 0}
+    policy = load_policy(campaign_dir)
+    if policy:
+        refresh(campaign_dir, records, policy)
+        save_leads(path, records)
+        if not eligible(row, policy):
+            print('DEV: email_delivery says: "Outreach is held for evidence or primary-contact review. Zero email credits used."')
+            return {"status": "outreach_review", "attempts": 0, "outreach_priority": row["outreach_priority"],
+                    "message": "Paid email requires current prioritize evidence and the company's primary contact."}
     previous = row.get("email_enrichment") or {}
     if not isinstance(previous, dict):
         previous = {}
@@ -121,6 +135,9 @@ def ensure_work_email(campaign_dir, lead, budget):
                   "extrapolated_email_confidence", "revealed_for_current_team", "personal_emails"):
             if field in person:
                 row[field] = person[field]
+        if policy:
+            strengthen_claim(campaign_dir, row)
+            refresh(campaign_dir, records, policy)
         return store("verified", "Apollo returned a matching verified individual work email.", attempts=attempts, receipt=receipt)
 
     if checked is not None:
@@ -148,6 +165,13 @@ def ensure_work_email(campaign_dir, lead, budget):
     company = research_identity.get("current_company")
     if not isinstance(name, str) or not name.strip() or not isinstance(company, str) or not company.strip():
         return store("blocked", "Verified full name and current employer are required for email matching.")
+    try:
+        authorization = authorize(campaign_dir, row, owner="local:" + str(row.get("id") or row.get("apollo_id")))
+    except OutreachBlocked as exc:
+        if getattr(exc, "global_block", False):
+            budget.blocked = str(exc)
+        print('DEV: email_delivery says: "A company primary already owns this attempt. No alternate lookup."')
+        return {"status": "outreach_review", "attempts": 0, "message": str(exc)}
     response_dir = Path(campaign_dir) / "research_results"
     response_dir.mkdir(parents=True, exist_ok=True)
     receipt_path = response_dir / f"email_{uuid4().hex}.json"
@@ -158,7 +182,8 @@ def ensure_work_email(campaign_dir, lead, budget):
     budget.used += 1
     try:
         person = source_leads.enrich_person(apollo_id, name=name, organization_name=company,
-                                           receipt_path=receipt_path, employer_organization=row.get("organization"))
+                                           receipt_path=receipt_path, employer_organization=row.get("organization"),
+                                           authorization=authorization)
     except source_leads.ApolloEnrichmentError as exc:
         messages = {
             401: "Apollo rejected the key. Check the Python server's Apollo credentials.",
@@ -192,6 +217,8 @@ def enrich_saved_qualified(campaign_dir, budget, *, exclude=(), max_records=None
         if previous.get("status") == "verified":
             continue
         result = ensure_work_email(campaign_dir, lead, budget)
+        if result.get("status") == "outreach_review":
+            continue
         if result == previous:
             continue
         results.append(result)

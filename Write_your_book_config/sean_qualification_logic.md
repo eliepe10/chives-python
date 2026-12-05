@@ -6,6 +6,7 @@
 - Version: 1.0
 - Maximum score: 100
 - Qualification threshold: 70
+- Outreach policy: sean_nonfiction_outreach
 
 ## Evaluation Scale
 
@@ -173,3 +174,55 @@ research or review.
 - Never interpret missing evidence as contradiction.
 - Do not modify criterion weights or thresholds.
 - Do not infer private financial circumstances.
+
+## Outreach Priority Policy
+
+This policy applies only to this campaign, after the existing qualification
+decision. It does not change scores, weights, thresholds, mandatory criteria or
+hard disqualifiers. Writing intent is optional. No policy decision automatically
+removes or modifies an existing client card.
+
+```outreach-policy
+{"id":"sean_nonfiction_outreach","version":"1","campaign":"Write_your_book_config","engine":"reader_teaching_v1","paid_email_priority":"prioritize","one_primary_per_company":true,"company_claim_authority":"paired_host"}
+```
+
+Return the campaign's structured outreach fields separately from the criteria.
+Use `prioritize` only when the evidence identifies a specific reader, a concrete
+topic this person could teach that reader, and a credible source documenting
+this person's own explanation, demonstration or documented method. Record the
+reader, topic, source URL, personally attributed evidence fact, and one concise
+sentence Sean can use to explain the reader benefit. A résumé, title, business
+success or a claim that the company educates customers is insufficient alone.
+
+Use `review` when evidence is mainly a résumé, company claims, belongs to a
+business partner, lacks a usable specific teaching source, or describes a book
+project with unclear publication status. A partner's profile about this person's
+own documented work can be evidence; a partner's own methods cannot be credited
+to this person. Never substitute company experience for personal attribution.
+
+Use `hold` when credible evidence establishes an already published book or
+completed nonfiction project on the proposed topic without evidence of a
+different project. Articles, posts and interviews may demonstrate teaching;
+they are not automatically a same-topic book. A different project must have
+its own source evidence. Missing publication evidence is `not_established`,
+not proof that the person has never published. Never invent publication status.
+
+Record `outreach_evidence_status` as `direct_teaching`, `resume_only`,
+`partner_attributed` or `unclear`. Attribute a direct teaching fact to the exact
+researched full name. Record `outreach_publication_status` as `not_established`,
+`published_same_topic`, `project_status_unclear` or `different_project_evidenced`,
+with publication facts and source URLs and separate different-project evidence.
+Missing or malformed evidence requires review; it must not trigger new research
+automatically or fail the unchanged numerical qualification decision.
+
+Only a qualified `prioritize` primary contact may initiate paid email lookup.
+Select one primary contact per company in this campaign. Prefer a qualified,
+prioritized contact, preserve an established eligible primary, and resolve ties
+by stable contact ID. Once a company has an email attempt, do not automatically
+switch primary contacts or spend on an alternate. Retain the other records as
+alternates; never merge people merely because they work at the same company.
+Ambiguous company identity needs review. Publication status, policy version,
+receipt provenance and primary selection must be checked again before spending.
+The paired host owns a durable company claim shared with its legacy and backlog
+workers. The iMac must obtain that same claim before any new paid email request;
+an unavailable host cannot be bypassed by a local-only company selection.

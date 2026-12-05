@@ -159,6 +159,18 @@ def valid_candidate(value):
 
 def enrich_backlog(worker, job):
     """A host reservation owns eligibility; a private ledger owns paid attempts."""
+    from .settings import campaign_path
+    from outreach_policy import email_lock
+    folder = campaign_path(worker.settings.campaign_root, job["campaign"])
+    with email_lock(folder):
+        return _enrich_backlog(worker, job, folder)
+
+
+def _enrich_backlog(worker, job, folder):
+    from outreach_policy import load_policy, hosted_row, authorize
+    policy = load_policy(folder)
+    if policy is None:
+        raise ValueError("Hosted backlog requires its configured campaign outreach policy.")
     payload = job["payload"]
     if job["campaign"] != CAMPAIGN or payload.get("confirm_live") is not True:
         raise ValueError("Hosted email backlog requires Sean's campaign and live confirmation.")
@@ -195,7 +207,8 @@ def enrich_backlog(worker, job):
             if not ledger.get("acknowledged"):
                 acknowledge(bridge, path.parent, ledger)
                 counts["recovered_receipts"] += 1
-        opened = bridge.call("open", {**common, "limit": limit, "email_lookup_limit": cap, "confirm_live": True})
+        opened = bridge.call("open", {**common, "limit": limit, "email_lookup_limit": cap, "confirm_live": True,
+                                      "outreach_policy": {k: policy[k] for k in ("id", "version", "sha256")}})
         if opened.get("state") not in STATES or opened.get("limit") != limit or opened.get("email_lookup_limit") != cap:
             raise BacklogUnavailable("Email batch settings were not confirmed. No lookup was started.")
         checkpoint("running")
@@ -236,19 +249,32 @@ def enrich_backlog(worker, job):
                 private_json(intent, ledger)
                 counts["recovered_receipts"] += 1
             else:
-                ledger = {"job_id": job["id"], "candidate": candidate, "attempt_started": True}
-                private_json(intent, ledger)
-                counts["lookups_attempted"] += 1
-                checkpoint("running")
+                ledger = {"job_id": job["id"], "candidate": candidate}
                 try:
-                    source_leads.fetch_enrichment(candidate.get("apollo") or None, name=candidate["name"],
-                                                  organization_name=candidate["company"], receipt_path=root / "response.json")
-                except source_leads.ApolloEnrichmentError as exc:
-                    ledger["reason"] = f"Apollo enrichment returned HTTP {exc.status_code}. Check the enrichment key, account access or credits."
-                    ledger["provider_block"] = True
-                except Exception:
-                    ledger["reason"] = "The email lookup did not finish safely. Receipt retained; no automatic paid retry."
-                    ledger["provider_block"] = True
+                    approved = hosted_row(candidate, policy)
+                    authorization = authorize(folder, approved, owner="backlog:" + candidate["id"],
+                                              job_id=job["id"], reservation_token=candidate["token"])
+                except (ValueError, KeyError, TypeError) as exc:
+                    ledger["reason"] = "Campaign outreach evidence or primary-company selection requires review. No paid request was made."
+                    ledger["outreach_blocked"] = True
+                    if getattr(exc, "global_block", False):
+                        ledger["provider_block"] = True
+                if not ledger.get("outreach_blocked"):
+                    ledger["attempt_started"] = True
+                private_json(intent, ledger)
+                if not ledger.get("outreach_blocked"):
+                    counts["lookups_attempted"] += 1
+                    checkpoint("running")
+                    try:
+                        source_leads.fetch_enrichment(candidate.get("apollo") or None, name=candidate["name"],
+                                                      organization_name=candidate["company"], receipt_path=root / "response.json",
+                                                      authorization=authorization)
+                    except source_leads.ApolloEnrichmentError as exc:
+                        ledger["reason"] = f"Apollo enrichment returned HTTP {exc.status_code}. Check the enrichment key, account access or credits."
+                        ledger["provider_block"] = True
+                    except Exception:
+                        ledger["reason"] = "The email lookup did not finish safely. Receipt retained; no automatic paid retry."
+                        ledger["provider_block"] = True
                 private_json(intent, ledger)
             ack = acknowledge(bridge, root, ledger)
             counts["processed"] += 1

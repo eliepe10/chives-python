@@ -32,7 +32,7 @@ def counted(v, a, b):
 
 def host(action, credential, data):
     if action not in {"pair", "poll", "result","sean-begin","sean-page","sean-commit","sean-state","goal-open","goal-claim","goal-status",
-                      "email-open", "email-next", "email-complete", "email-status"}:
+                      "email-open", "email-next", "email-complete", "email-status", "outreach-claim", "sean-priorities"}:
         raise ValueError("Unknown device operation")
     conn = http.client.HTTPSConnection(SITE, 443, timeout=20)
     try:
@@ -87,6 +87,7 @@ def execute(cmd):
         if op == "server" and status == 200 and isinstance(data, dict):
             data["connector_full_cycle"] = True
             data["connector_hosted_email_backlog"] = True
+            data["connector_campaign_outreach"] = True
         return status, data
     if not matches(cmd.get("campaign"), r"[A-Za-z0-9 _-]{1,150}"):
         return 400, None
@@ -95,6 +96,8 @@ def execute(cmd):
         return local("GET", "/api/v1/jobs?" + urlencode({"campaign": cmd["campaign"]}), headers=headers)
     if op == "filters" and shape("campaign", "token"):
         return local("GET", base + "filters", headers=headers)
+    if op == "outreach-policy" and shape("campaign", "token"):
+        return local("GET", base + "outreach-policy", headers=headers)
     if op == "email-settings" and shape("campaign", "token"):
         return local("GET", base + "email-settings", headers=headers)
     if op == "save-email-settings" and shape("campaign", "token", "settings"):
@@ -149,6 +152,12 @@ def ready():
 
 CAMPAIGN = "Write_your_book_config"
 FLAGS = "skipReason skip_reason email_unsubscribed suppressed unsubscribed opted_out do_not_contact existing_contact local_holdout is_suppressed"
+OUTREACH = ("outreach_priority outreach_reader outreach_topic outreach_source_url outreach_reason "
+            "outreach_evidence_status outreach_evidence_fact outreach_evidence_attributed_to "
+            "outreach_publication_status outreach_publication_evidence outreach_different_project_evidence "
+            "outreach_policy_id outreach_policy_version outreach_policy_sha256 outreach_research_receipt_sha256 "
+            "outreach_assessment_sha256 campaign_company_key campaign_contact_role campaign_primary_contact_id "
+            "campaign_alternate_contact_ids campaign_company_ambiguous")
 
 def subset(value, keys):
     if not isinstance(value, dict):
@@ -159,6 +168,8 @@ def compact(x):
     if not isinstance(x, dict):
         raise ValueError("Invalid campaign record")
     y = subset(x, "id apollo_id name first_name last_name company company_name linkedin_url email qualification_status _regulator_identifiers " + FLAGS)
+    y.update(subset(x, OUTREACH))
+    y["email_enrichment"] = subset(x.get("email_enrichment"), "status attempts http_status")
     y["organization"] = subset(x.get("organization"), "id name")
     y["contact"] = subset(x.get("contact"), FLAGS)
     if x.get("qualification_status") != "qualified":
@@ -197,6 +208,26 @@ def campaign_file():
         raise FileNotFoundError("Campaign file unavailable")
     return path
 
+
+def outreach_descriptor(folder):
+    """Read campaign metadata only; policy decisions belong to the application."""
+    generic = folder / "qualification_logic.md"
+    paths = [generic] if generic.is_file() else sorted(folder.glob("*_qualification_logic.md"))
+    if len(paths) != 1:
+        raise ValueError("Campaign qualification configuration is missing or ambiguous")
+    text = paths[0].read_text(encoding="utf-8")
+    settings = re.findall(r"^- Outreach policy:\s*(\S+)\s*$", text, re.M)
+    blocks = re.findall(r"^```outreach-policy\s*\n(.*?)\n```", text, re.M | re.S)
+    if not settings and not blocks:
+        return None
+    if len(settings) != 1 or len(blocks) != 1:
+        raise ValueError("Invalid campaign outreach descriptor")
+    policy = json.loads(blocks[0])
+    if policy.get("id") != settings[0] or policy.get("campaign") != folder.name:
+        raise ValueError("Outreach descriptor belongs to another campaign")
+    return {"id": policy["id"], "version": policy["version"],
+            "sha256": hashlib.sha256(text[text.index("## Outreach Priority Policy"):].encode()).hexdigest()}
+
 def sync_once(key, path, send=None):
     if send is None: send=host
     def stamp():
@@ -220,7 +251,8 @@ def sync_once(key, path, send=None):
         code, res=send("sean-"+op,key,data)
         if code!=200: raise OSError("Snapshot declined")
         return res
-    start=request("begin",{"campaign":CAMPAIGN,"digest":digest.hexdigest(),"total":len(rows)})
+    start=request("begin",{"campaign":CAMPAIGN,"digest":digest.hexdigest(),"total":len(rows),
+                           "outreach_policy":outreach_descriptor(path.parent)})
     if start.get("current"): return True
     transfer=start["id"]
     i=0
