@@ -252,7 +252,8 @@ def _enrich_backlog(worker, job, folder):
                 ledger = {"job_id": job["id"], "candidate": candidate}
                 try:
                     approved = hosted_row(candidate, policy)
-                    authorization = authorize(folder, approved, owner="backlog:" + candidate["id"])
+                    authorization = authorize(folder, approved, owner="backlog:" + candidate["id"],
+                                              job_id=job["id"], reservation_token=candidate["token"])
                 except (ValueError, KeyError, TypeError) as exc:
                     ledger["reason"] = "Campaign outreach evidence or primary-company selection requires review. No paid request was made."
                     ledger["outreach_blocked"] = True

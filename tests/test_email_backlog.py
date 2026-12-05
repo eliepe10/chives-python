@@ -68,7 +68,7 @@ class EmailBacklogTests(unittest.TestCase):
             granted=previous is None or previous==body['owner']
             if granted:self.company_owners[body['owner']]=(aliases,body['owner'])
             return 200,dict(campaign=body['campaign'],owner=body['owner'],granted=granted,
-                            primary_contact_id=body['contact']['id'],company_key=body['contact']['campaign_company_key'])
+                            primary_contact_id=body['contact']['id'],company_key=body['contact']['campaign_company_key'],attempt_id=body['attempt_id'])
         job = body["job_id"]
         if operation == "email-open":
             return 200, {**body, "state": "open"}

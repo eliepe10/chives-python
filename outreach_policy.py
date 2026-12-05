@@ -2,14 +2,16 @@
 
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import fcntl
 import hashlib
 import ipaddress
 import json
 from pathlib import Path
 import re
+import threading
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from campaigns import qualification_logic_path
 
@@ -315,8 +317,15 @@ class EmailAuthorization:
     snapshot: dict
     owner: str
     policy_sha256: str | None
+    attempt_id: str | None
+    _used: bool = field(default=False, init=False, repr=False, compare=False)
+    _use_lock: object = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
     def check(self, person_id, name, organization_name):
+        with self._use_lock:
+            if self._used:
+                raise OutreachBlocked("This paid-email authorization was already used.")
+            object.__setattr__(self, "_used", True)
         from qualification import _company_key, _text_key
         policy = load_policy(self.folder)
         if (policy or {}).get("sha256") != self.policy_sha256:
@@ -328,6 +337,7 @@ class EmailAuthorization:
             claims = [c for c in read_claims(self.folder) if company_aliases(self.snapshot) & set(c["company_aliases"])]
             if (not eligible(self.snapshot, policy) or len(claims) != 1 or claims[0]["owner"] != self.owner
                     or claims[0].get("authority") != policy["company_claim_authority"]
+                    or claims[0].get("attempt_id") != self.attempt_id or claims[0].get("claim_state") != "granted"
                     or not person_aliases(self.snapshot) & set(claims[0]["person_aliases"])):
                 raise OutreachBlocked("Primary-contact authorization is missing or stale.")
             if self.owner.startswith("local:"):
@@ -344,31 +354,48 @@ class EmailAuthorization:
             raise OutreachBlocked("Email authorization does not match the researched identity.")
 
 
-def authorize(folder, row, *, owner):
+def authorize(folder, row, *, owner, job_id=None, reservation_token=None):
     """Called under email_lock immediately before the persisted paid attempt."""
     policy = load_policy(folder)
+    attempt_id = None
     if policy is not None:
         if not eligible(row, policy):
             raise OutreachBlocked("Campaign outreach requires current prioritize evidence and the primary company contact.")
         claims = read_claims(folder)
         aliases = company_aliases(row)
+        from lead_regulator import load_leads, save_leads
+        for historical in load_leads(Path(folder) / "leads.jsonl"):
+            enrichment = historical.get("email_enrichment") or {}
+            if (isinstance(enrichment, dict) and isinstance(enrichment.get("attempts"), int)
+                    and enrichment["attempts"] > 0 and aliases & company_aliases(historical)
+                    and owner != "local:" + identity(historical)["id"]):
+                raise OutreachBlocked("A historical local company lookup already exists. A different contact or path needs review.")
         matches = [c for c in claims if aliases & set(c["company_aliases"])]
         if matches:
             if len(matches) != 1 or not person_aliases(row) & set(matches[0]["person_aliases"]) or matches[0]["owner"] != owner:
                 raise OutreachBlocked("This company already has a primary email attempt. Retain this contact for review.")
+        if not matches:
+            claim = {"company_aliases": sorted(aliases), "person_aliases": sorted(person_aliases(row)),
+                     "company_key": row["campaign_company_key"], "record_id": identity(row)["id"], "owner": owner,
+                     "authority": policy["company_claim_authority"], "attempt_id": uuid4().hex,
+                     "claim_state": "pending"}
+            claims.append(claim)
+            save_leads(claims_path(folder), claims)
+        else:
+            claim = matches[0]
+        attempt_id = claim.get("attempt_id")
+        if not isinstance(attempt_id, str) or re.fullmatch(r"[a-f0-9]{32}", attempt_id) is None:
+            raise OutreachBlocked("A historical company claim needs reconciliation before another lookup.")
         if policy["company_claim_authority"] == "paired_host":
             from company_claims import remote_company_claim
-            remote = remote_company_claim(folder, row, policy, owner)
+            remote = remote_company_claim(folder, row, policy, owner, attempt_id=attempt_id,
+                                          job_id=job_id, reservation_token=reservation_token)
             row["campaign_company_key"] = remote["company_key"]
             row["outreach_assessment_sha256"] = assessment_hash(row)
-        if not matches:
-            from lead_regulator import save_leads
-            claims.append({"company_aliases": sorted(aliases), "person_aliases": sorted(person_aliases(row)),
-                           "company_key": row["campaign_company_key"], "record_id": identity(row)["id"], "owner": owner,
-                           "authority": policy["company_claim_authority"]})
-            save_leads(claims_path(folder), claims)
+        claim.update(company_key=row["campaign_company_key"], claim_state="granted")
+        save_leads(claims_path(folder), claims)
     print('DEV: outreach_policy says: "Paid email gate passed for this campaign and contact."')
-    return EmailAuthorization(Path(folder), deepcopy(row), owner, (policy or {}).get("sha256"))
+    return EmailAuthorization(Path(folder), deepcopy(row), owner, (policy or {}).get("sha256"), attempt_id)
 
 
 def hosted_row(candidate, policy):

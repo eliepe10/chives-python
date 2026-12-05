@@ -113,6 +113,7 @@ cannot fall back to the old permissive behavior. Raw `fetch_enrichment` and
 `enrich_person` require a fresh campaign authorization; unscoped direct calls are
 blocked before constructing an Apollo connection. Legacy callers should use the
 campaign-aware workflow rather than making a raw paid request.
+An authorization is single-use; replaying it directly cannot purchase another lookup.
 
 A campaign lock serializes local paid paths. A private local ledger under
 `research_results/outreach_company_claims.json` preserves company claims across
@@ -144,6 +145,10 @@ Before every new paid local/backlog lookup, POST paired endpoint
   campaign,
   policy: {id, version, sha256},
   owner: "local:<original local ID>" | "backlog:<original hosted ID>",
+  attempt_id: <stable 32-character lowercase hex>,
+  identifiers: {local_record_id, hosted_prospect_id, apollo_id},
+  job_id: <original backlog job ID or null>,
+  reservation_token: <original backlog reservation token or null>,
   contact: <canonical connector compact row>,
   company_aliases: ["name:...", "domain:...", "org:..."],
   person_aliases: ["record:...", "apollo:...", "name:..."]
@@ -153,19 +158,33 @@ Before every new paid local/backlog lookup, POST paired endpoint
 Response:
 
 ```text
-{campaign, owner, granted: boolean, primary_contact_id, company_key}
+{campaign, owner, attempt_id, granted: boolean, primary_contact_id, company_key}
 ```
 
 The host independently derives aliases from canonical data, checks the policy,
 qualification, priority, original identity, suppression and primary role, and
 claims atomically in a table shared by its legacy worker and backlog worker.
-Backlog ownership must match its canonical reservation. Do not trust browser
-flags or supplied aliases alone. An existing same-owner claim is idempotent;
-a different owner/contact/path is denied even for a duplicate of the same person.
-Historical hosted attempts must be considered when seeding these claims, without
-modifying existing cards. A denial holds the contact; invalid acknowledgement or
+Backlog job/token must match its canonical reservation; reuse that reservation
+rather than granting a second attempt. Unused identity/context fields are null.
+Preserve original local, original hosted and Apollo IDs as separate identifiers;
+normal reconciliation must not silently change the owner identity. Do not trust
+browser flags or supplied aliases alone. An existing same-owner, same-attempt
+claim is idempotent; a different attempt, owner/contact/path is denied even for a
+duplicate of the same person. Python persists the attempt ID as a pending company
+claim before the RPC. A lost acknowledgement reuses that exact ID; it does not
+create a fresh one or purchase an email. The ACK must echo the exact attempt ID.
+
+Historical host AND iMac attempts must be reconciled before new spending. Compact
+rows include bounded `email_enrichment: {status, attempts, http_status}` without
+messages or private receipt paths. Reconcile these histories only when a complete
+policy-bearing `sean-begin/page/commit` snapshot is accepted; do not enable legacy
+or backlog paid work before that reconciliation. Locally, the authorizer also
+checks historic campaign attempts directly before each claim, including private
+unavailable/failed records. A different owner/path is held even if a previous
+attempt predates this policy or has never appeared on a client card. Do not modify
+existing cards while seeding claims. A denial holds the contact; invalid acknowledgement or
 host outage pauses the job before additional provider work. Python requires an
-acknowledgement of the exact campaign, owner and primary ID before spending.
+acknowledgement of the exact campaign, owner, attempt and primary ID before spending.
 
 Keep existing client cards intact. Apply the new policy prospectively to paid
 lookups and new assignments; do not let missing new fields withdraw or mutate

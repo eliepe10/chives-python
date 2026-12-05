@@ -86,7 +86,7 @@ class Cases(unittest.TestCase):
             def transport(op,key,b):
                 if op == "outreach-claim":
                     return 200,dict(campaign=b['campaign'],owner=b['owner'],granted=True,
-                                    primary_contact_id=b['contact']['id'],company_key=b['contact']['campaign_company_key'])
+                                    primary_contact_id=b['contact']['id'],company_key=b['contact']['campaign_company_key'],attempt_id=b['attempt_id'])
                 if op.startswith("goal-"):
                     target=b['target'];baseline,claimed=self.claims.setdefault(b['goal'],(set(self.visible),set()));granted=[]
                     if op=="goal-claim":

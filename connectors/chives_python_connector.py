@@ -169,6 +169,7 @@ def compact(x):
         raise ValueError("Invalid campaign record")
     y = subset(x, "id apollo_id name first_name last_name company company_name linkedin_url email qualification_status _regulator_identifiers " + FLAGS)
     y.update(subset(x, OUTREACH))
+    y["email_enrichment"] = subset(x.get("email_enrichment"), "status attempts http_status")
     y["organization"] = subset(x.get("organization"), "id name")
     y["contact"] = subset(x.get("contact"), FLAGS)
     if x.get("qualification_status") != "qualified":

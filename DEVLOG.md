@@ -31,6 +31,16 @@ priority branches, one primary with retained alternates, every email path,
 legacy/stale evidence, source-helper bypass and shared-claim outages. No live
 provider requests, production jobs, service restart or connector install occurred.
 
+Replay/history hardening adds a durable attempt ID echoed by the shared host,
+separate original local/hosted/Apollo identifiers and backlog job/reservation
+binding. Lost claim ACKs retain a pending company claim and reuse the same ID
+before any paid-email intent. Raw authorization is single-use. Historical local
+attempts are checked before a different contact/path can spend; compact sync also
+carries bounded attempt history for host reconciliation without exposing paths.
+The host must reconcile a complete policy-bearing roster before enabling new
+legacy/backlog spending. These are staged protocol changes, not a production
+migration. **98 repository tests pass offline** with actual sockets prohibited.
+
 ## December 5, 2026 — Existing hosted email backlog (1.0.5)
 
 The older hosted email inventory was separate from the iMac campaign roster and

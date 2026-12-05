@@ -39,8 +39,8 @@ class OutreachTests(unittest.TestCase):
         self.url = f"/api/v1/campaigns/{CAMPAIGN}"
         self.config.update(campaign_dir=self.folder, qualification_logic=self.policy_file.read_text())
         self.policy = load_policy(self.folder)
-        self.central_claim = self.enterContext(patch('company_claims.remote_company_claim', side_effect=lambda folder,row,policy,owner:
-            dict(campaign=policy['campaign'],owner=owner,granted=True,primary_contact_id=row['id'],company_key=row['campaign_company_key'])))
+        self.central_claim = self.enterContext(patch('company_claims.remote_company_claim', side_effect=lambda folder,row,policy,owner,**context:
+            dict(campaign=policy['campaign'],owner=owner,granted=True,primary_contact_id=row['id'],company_key=row['campaign_company_key'],attempt_id=context['attempt_id'])))
 
     def research(self, name="Example Person", company="Example Company", **changes):
         return {"prospect_identity": {"name": name, "current_company": company, "current_position": "Owner",
@@ -300,9 +300,9 @@ class OutreachTests(unittest.TestCase):
         self.campaign(); row, = self.seed([{}])
         key = self.root / 'device.key'; key.write_text('offline-device')
         owner = 'local:' + row['id']
-        good = dict(campaign=CAMPAIGN,owner=owner,granted=True,primary_contact_id=row['id'],company_key=row['campaign_company_key'])
+        good = dict(campaign=CAMPAIGN,owner=owner,granted=True,primary_contact_id=row['id'],company_key=row['campaign_company_key'],attempt_id='a'*32)
         with patch.object(connector, 'KEY', key), patch.object(connector, 'host', return_value=(200,good)) as host:
-            self.assertEqual(claim_transport(self.folder,row,self.policy,owner), good)
+            self.assertEqual(claim_transport(self.folder,row,self.policy,owner,attempt_id='a'*32), good)
             body = host.call_args.args[2]
             self.assertEqual(body['policy']['sha256'],self.policy['sha256'])
             self.assertEqual(body['contact']['outreach_priority'],'prioritize')
@@ -311,9 +311,9 @@ class OutreachTests(unittest.TestCase):
             self.assertIn('name:example company',body['company_aliases'])
             for response in ((503,{}),(200,{**good,'owner':'other'}),(200,{**good,'primary_contact_id':'other'})):
                 host.return_value=response
-                with self.assertRaises(CompanyClaimUnavailable):claim_transport(self.folder,row,self.policy,owner)
+                with self.assertRaises(CompanyClaimUnavailable):claim_transport(self.folder,row,self.policy,owner,attempt_id='a'*32)
             host.return_value=(200,{**good,'granted':False})
-            with self.assertRaises(OutreachBlocked):claim_transport(self.folder,row,self.policy,owner)
+            with self.assertRaises(OutreachBlocked):claim_transport(self.folder,row,self.policy,owner,attempt_id='a'*32)
 
     def test_claim_outage_pauses_before_email_intent_and_budget(self):
         self.campaign(); row, = self.seed([{}])
@@ -324,9 +324,46 @@ class OutreachTests(unittest.TestCase):
         self.assertEqual(result['status'],'outreach_review')
         self.assertEqual(budget.used,0)
         self.assertTrue(budget.blocked)
-        self.assertFalse((self.folder/'research_results/outreach_company_claims.json').exists())
+        claims=json.loads((self.folder/'research_results/outreach_company_claims.json').read_text())
+        self.assertEqual(claims[0]['claim_state'],'pending')
         self.assertNotIn('email_enrichment',load_leads(self.leads_path)[0])
         lookup.assert_not_called()
+
+    def test_lost_company_claim_ack_reuses_durable_attempt_id(self):
+        self.campaign(); row, = self.seed([{}])
+        attempts=[]
+        def claim(folder,row,policy,owner,**context):
+            attempts.append(context['attempt_id'])
+            if len(attempts)==1:raise CompanyClaimUnavailable('ACK lost after host may have claimed.')
+            return dict(company_key=row['campaign_company_key'],attempt_id=context['attempt_id'])
+        self.central_claim.side_effect=claim
+        with patch.object(source_leads,'enrich_person',return_value=None) as lookup:
+            first=EmailBudget();second=EmailBudget()
+            ensure_work_email(self.folder,row,first)
+            ensure_work_email(self.folder,row,second)
+        self.assertEqual(attempts[0],attempts[1])
+        self.assertEqual(first.used,0);self.assertEqual(second.used,1)
+        lookup.assert_called_once()
+
+    def test_private_historical_local_attempt_blocks_later_hosted_path(self):
+        self.campaign(); row, = self.seed([{}])
+        row['email_enrichment']={'attempts':1,'status':'unavailable'}
+        save_leads(self.leads_path,[row])
+        host=ticket(self.folder,{'id':'host-other','apollo':'b'*24,'name':'Another Expert','company':row['company'],
+                                'employerWebsite':'https://example.org'})
+        with email_lock(self.folder),self.assertRaises(OutreachBlocked):
+            authorize(self.folder,hosted_row(host,self.policy),owner='backlog:host-other',job_id='c'*32,reservation_token='reservation')
+        self.central_claim.assert_not_called()
+        self.assertEqual(connector.compact(row)['email_enrichment'],row['email_enrichment'])
+
+    def test_authorization_is_single_use_even_when_replayed_directly(self):
+        self.campaign();row,=self.seed([{}])
+        with email_lock(self.folder):
+            approval=authorize(self.folder,row,owner='local:'+row['id'])
+            approval.check(row['id'],row['name'],row['company'])
+            with patch.object(source_leads,'HTTPSConnection') as connection,self.assertRaises(OutreachBlocked):
+                source_leads.fetch_enrichment(row['id'],name=row['name'],organization_name=row['company'],authorization=approval)
+        connection.assert_not_called()
 
     def test_connector_begin_carries_the_exact_campaign_policy_descriptor(self):
         self.campaign(); self.seed([{}])
