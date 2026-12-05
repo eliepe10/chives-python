@@ -1,5 +1,40 @@
 # Development log
 
+## December 5, 2026 — Manual dashboard job starts
+
+The owner authorized restoring manual dashboard starts while leaving automatic
+work stopped and Sean's existing cards unchanged. Hosted `1.4.25` separates
+operator-confirmed starts from automatic workers: `paid_jobs` and `manual_jobs`
+are true; `automatic_jobs`, `legacy_workers`, `automatic_assignment` and general
+`snapshot_commits` remain false. Full Cycle transfer/delivery is restricted to
+an active, explicitly authorized job rather than background roster ingestion.
+Existing card contents and prior manual removals remain protected.
+
+The initial `1.4.24` rollout still blocked the hosted email-only backlog path.
+Final release `1.4.25` (`21b70ce`, hosted devlog commit `acfdbb7`) restores that
+path only for a newly operator-started job, with the operator's adjustable batch
+size. Live health confirms `hosted_backlog`, `manual_hosted_backlog` and
+`hosted_backlog_job_scoped` true while `automatic_backlog` remains false. Existing
+reservations/retries are not automatically resumed, and current priority,
+primary-contact, suppression and verified-email checks still apply. All 14
+pending hosted records currently lack priority assessments, so zero are eligible
+for paid lookup; no assessments were fabricated or automatically researched.
+
+The final hosted rollout passed **21 offline checks**. An offline fixture caught and
+fixed a review-only lead being privately saved in a way that could block a later
+valid delivery. The corrected fixture delivers one verified new card for the
+authorized goal, preserves the existing card and manual removal, and rejects
+further transfer after the job ends. No production start request or paid provider
+call was used for verification. The frontend reported unchanged fingerprints for
+**95 existing cards and 655 prospects** after deployment and heartbeat.
+
+Python remains healthy at `1.1.0`; no backend restart was required. Read-only
+local checks found zero queued/running jobs, unchanged status counts (six
+completed, one completed-with-holds, three failed, one paused), and the same
+49-record lead-file SHA256 recorded below. Existing pending email inventory,
+research retries and the paused Python job were not resumed. No job was started
+by this enablement.
+
 ## December 5, 2026 — Outreach policy deployment
 
 The owner authorized backend and frontend deployment while preserving Sean's

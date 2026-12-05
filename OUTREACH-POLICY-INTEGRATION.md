@@ -1,12 +1,18 @@
 # Campaign outreach policy — integration contract
 
-The owner authorized deployment on December 5, 2026. Python `1.1.0` and hosted
-`1.4.23-r2` are deployed with the reviewed connector installed. Rollout leaves
-paid jobs, automatic assignments and snapshot commits paused. Existing cards
-were preserved; no assessment migration, research or email lookup was run.
-The hosted `/health` response reports `campaign_outreach: true`,
-`paid_jobs: false` and `snapshot_commits: false`. This deployment does not
-authorize enabling paid work or changing existing cards.
+The owner authorized deployment on December 5, 2026, then separately authorized
+manual dashboard job starts. Python `1.1.0` and hosted `1.4.25` are deployed with
+the reviewed connector installed. Operator-confirmed manual starts are enabled;
+automatic jobs, legacy workers, automatic assignments and general snapshot
+commits remain paused. Full Cycle delivery is scoped to an explicitly authorized
+active job and new cards; existing cards and prior removals remain protected.
+Hosted email-only enrichment is enabled for a newly operator-started, job-scoped
+batch with an adjustable size; `automatic_backlog` remains false. Missing current
+priority assessments still block lookup and do not trigger automatic research.
+The hosted `/health` response reports `campaign_outreach: true`, `paid_jobs: true`,
+`manual_jobs: true`, `automatic_jobs: false` and `snapshot_commits: false`.
+No production job, assessment migration, research or email lookup was started
+to deploy or verify this change.
 
 ## Configuration and scoring
 
