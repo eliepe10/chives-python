@@ -30,10 +30,15 @@ this implementation. Hosted deployment and runtime activation are tracked below.
 ### Hosted integration and activation
 
 The frontend workspace ran the exact `eebdbaa` Python worker and reviewed connector
-against its actual hosted SQLite store using 14 synthetic provider responses.
-Three valid fixtures became redacted client-visible cards. Both simulated
+against its hosted SQLite implementation in a temporary test database, using
+14 synthetic provider responses. Three valid fixtures became redacted client-visible
+cards, one was unavailable and ten were held. Original hosted IDs and research
+were unchanged. Both simulated
 disconnect cases recovered after stop/restart with zero repeated lookups; all
 14 hosted checks passed. Provider opt-out and suppression fields remain intact.
+The frontend task retained `Chives-1.4.20-Contract-QA.zip` with its report,
+harnesses, logs and reproduction steps, SHA256
+`05aa8a5287126cef13c9b2e5837cac5e876e9fe339a6732483acdfbd30bdcf90`.
 
 Hostinger release 1.4.20 is deployed. Its connector download, repository source
 and installed iMac connector match SHA256
