@@ -54,6 +54,14 @@ and Python API connected and separates eligible unattempted records from
 unavailable, held and reserved records. Its link opens
 `/control/python#hosted-email`. No production email-backlog batch was started.
 
+After the owner signed in, independently verified the real Safari console shows
+Python 1.0.5, a loaded saved email setting, the `Get work emails for existing
+hosted leads` action and the `Existing hosted prospects to check` input. Changed
+that input from 10 to 437 to verify adjustment beyond the research-only ceiling.
+The live-provider authorization checkbox remained unchecked, `Start job` remained
+disabled and the queue showed no running/waiting jobs. The page was left ready
+for operator review; no paid batch was authorized or started.
+
 ## December 5, 2026 — Verified catch-all receipts (1.0.4)
 
 The authorized one-person live test exposed a blanket catch-all rejection. Apollo
