@@ -50,7 +50,18 @@ superseded pages. It does not export/research missing inventory or run automatic
 Name/company-only provider matches now strengthen the existing company aliases
 and rebind the assessment hash when Apollo first returns an ID. Saved verified
 email reuse still makes no repeated request. **102 local repository tests pass
-offline**; matching final host compatibility is checked before reporting completion.
+offline** against Python commit `1267cfa`.
+
+Final compatibility passed **19 offline hosted suites** against that exact Python
+revision, including clean-patch reproduction (hosted staging commit `2970b40`).
+Checks cover UUID-only lookup and same-owner identity strengthening, cached-email
+reuse without another request, revision-checked atomic stale-page rejection,
+100-row/512 KiB transfer boundaries, and preservation of existing card bodies,
+versions and qualification. A staged host display-length mismatch was corrected
+without weakening full-text privacy checks. Legacy records without matched cached
+assessments remain blocked. The frontend chat retains the matching patch and QA
+report. No production access, deployment, installation, paid calls, backfill or
+existing-card changes occurred during this implementation and compatibility QA.
 
 ## December 5, 2026 — Existing hosted email backlog (1.0.5)
 
