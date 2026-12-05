@@ -115,3 +115,17 @@ No outreach starts from this change.
 7. A live research/enrichment validation must be separately started by the owner
    with the dashboard's displayed batch size and lookup setting. None was run
    while developing this feature.
+
+## Full Cycle delivery goals in 1.0.3
+
+The paired operator console offers Full Cycle for `Write_your_book_config` when both the local API and the connector advertise support. A start request uses the existing authenticated campaign jobs endpoint and an idempotency key. Example body:
+
+```json
+{"action":"full_cycle","target":"100","confirm_live":true}
+```
+
+`target` is a positive decimal whole number. The console transmits digits as a string so JavaScript preserves the value. A blank segment searches the configured campaign segments. The saved campaign email limit applies to the entire job. Its existing optional override still requires explicit operator consent. The target is a delivery count and may exceed 25.
+
+The worker opens a hosted goal using the existing paired-device credential. The host records existing visible IDs and checks proposed IDs against prior claims, visible cards, saved exclusions and manual removals. Each subsequent compacted roster snapshot passes the existing qualification, individual work-email verification, duplicate, suppression and access checks. Only a claimed, distinct, currently eligible and visible card absent from the baseline counts. Stop on the exact goal. Surface the confirmed count and remaining shortfall if the search is exhausted, the email budget is reached or the host cannot acknowledge a delivery. Never start outreach. The existing 25,000-row and 32 MiB snapshot transport limits still apply.
+
+Requesting a goal authorizes potentially many paid research and Apollo calls. Installing, opening the page, editing the quantity, checking the device, and running the offline test suite do not start a job.

@@ -4,7 +4,11 @@ Campaign-based lead sourcing, regulation, research, and qualification.
 
 See [DEVLOG.md](DEVLOG.md) for published changes, verification, and remaining work.
 
-## Current status
+## Full Cycle
+
+The 1.0.3 API and matching connector support an operator-entered delivery goal for Sean’s campaign. Choose **Campaign actions → Full Cycle** and enter the number of new qualified people with verified individual work emails to deliver. Progress reflects distinct cards visible in Sean’s workspace. Existing cards remain in place and contribute zero to the new goal. The console requires explicit authorization before doing paid work. See [FRONTEND-INTEGRATION.md](FRONTEND-INTEGRATION.md) for the release contract.
+
+## Previously verified production status
 
 As of December 5, the iMac API is running `1.0.2`, and the frontend task reports
 hosted dashboard release `1.4.16` deployed. The production API's saved-setting

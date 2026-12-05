@@ -31,6 +31,7 @@ class Store:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS one_active_job_per_campaign
                     ON jobs(campaign) WHERE status IN ('queued', 'running');
+                CREATE TABLE IF NOT EXISTS cycle_cursors(search_key TEXT PRIMARY KEY, position INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS campaign_settings(
                     campaign TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL
                 );
@@ -131,13 +132,30 @@ class Store:
             job["payload"] = json.loads(job["payload"])
             return job
 
+    def cycle_offset(self, key):
+        with self.connect() as db:
+            row = db.execute("SELECT position FROM cycle_cursors WHERE search_key=?", (key,)).fetchone()
+        return row["position"] if row else 0
+
+    def cycle_advance(self, key, old, new):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR IGNORE INTO cycle_cursors VALUES(?,0)", (key,))
+            if db.execute("UPDATE cycle_cursors SET position=? WHERE search_key=? AND position=?", (new,key,old)).rowcount != 1:
+                raise Conflict("Sourcing position changed. Saved candidates retained.")
+
+    def cycle_progress(self, identity, completed, total, result):
+        with self.connect() as db:
+            db.execute("UPDATE jobs SET completed=?,total=?,result=?,updated=? WHERE id=?",
+                       (completed,total,json.dumps(result),time.time(),identity))
+
     def progress(self, identity, completed, total):
         with self.connect() as db:
             db.execute("UPDATE jobs SET completed=?, total=?, updated=? WHERE id=?", (completed, total, time.time(), identity))
 
     def finish(self, identity, status, result=None, error=None):
         with self.connect() as db:
-            db.execute("UPDATE jobs SET status=?, result=?, error=?, updated=? WHERE id=?",
+            db.execute("UPDATE jobs SET status=?, result=COALESCE(?,result), error=?, updated=? WHERE id=?",
                        (status, json.dumps(result, allow_nan=False) if result is not None else None, error, time.time(), identity))
 
     def recover(self):

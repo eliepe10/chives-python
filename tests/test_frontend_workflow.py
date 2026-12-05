@@ -127,7 +127,7 @@ class FrontendWorkflowTests(unittest.TestCase):
 
     def test_bad_response_is_saved_and_dashboard_explains_failure(self):
         malformed = evaluation()
-        malformed["research_completion_status"] = {"status": "completed"}
+        malformed["research_completion_status"] = {"unknown_field": "no completion status"}
         self.config["client"].responses.create.return_value = Response(malformed)
         identity = self.post_job(limit=1).json()["id"]
         with patch.object(threshold_qual, "init_config", return_value=self.config):
@@ -138,7 +138,147 @@ class FrontendWorkflowTests(unittest.TestCase):
         self.assertIn("Saved response: research_results/", job["error"])
         self.assertIn("No automatic paid retry", job["error"])
         self.config["client"].responses.create.assert_called_once()
-        self.assertEqual(self.client.get(self.url + "/leads").json()["leads"][0]["qualification_status"], "pending")
+        self.assertEqual(self.client.get(self.url + "/leads").json()["leads"][0]["qualification_status"], "needs_review")
+
+    def test_legacy_receipt_preview_and_recovery_are_offline(self):
+        from qualification import score_saved_response
+        legacy = evaluation()
+        legacy["criteria_evaluation"] = legacy.pop("criteria_evaluations")
+        legacy["research_completion_status"] = {"status": "completed"}
+        for item in legacy["criteria_evaluation"]:
+            item["source_urls"] = [item["evidence"][0]["source_url"]]
+            item["evidence"] = [item["evidence"][0]["fact"]]
+        receipt = self.folder / "old.json"
+        receipt.write_text(Response(legacy).model_dump_json())
+        before, raw = self.leads_path.read_bytes(), receipt.read_bytes()
+        with patch.object(sys, "argv", ["threshold_qual", "--campaign", str(self.folder),
+                                        "--score-response", "old.json", "--preview-score"]):
+            threshold_qual.main()
+        self.assertEqual(self.leads_path.read_bytes(), before)
+        decision = score_saved_response(self.folder, [json.loads(before)], receipt)
+        self.assertEqual(decision["qualification_status"], "needs_review")
+        self.assertEqual(receipt.read_bytes(), raw)
+        self.config["client"].responses.create.assert_not_called()
+
+    def test_recovery_rejects_ambiguous_sources_incomplete_status_and_wrong_identity(self):
+        from qualification import score_saved_response
+        from copy import deepcopy
+        legacy = evaluation()
+        for defect in ("many", "no_source", "wrong_company", "unknown_prospect", "incomplete", "conflicting_keys", "bad_url", "missing_mandatory"):
+            data = deepcopy(legacy)
+            row = data["criteria_evaluations"][0]
+            if defect == "many":
+                row.update(evidence=["F1", "F2"], source_urls=["https://one.test", "https://two.test"])
+            elif defect == "no_source":
+                row.update(evidence=["F1"])
+            elif defect == "wrong_company":
+                data["prospect_identity"]["current_company"] = "Different employer"
+            elif defect == "unknown_prospect":
+                data["prospect_identity"]["name"] = "Someone Else"
+            elif defect == "incomplete":
+                data["research_completion_status"] = {"status": "incomplete"}
+            elif defect == "conflicting_keys":
+                data["criteria_evaluation"] = []
+            elif defect == "bad_url":
+                row.update(evidence=["F1"], source_urls=["not a URL"])
+            else:
+                data["criteria_evaluations"].pop(0)
+            with self.subTest(defect=defect):
+                receipt = self.folder / "legacy.json"
+                receipt.write_text(Response(data).model_dump_json())
+                before = self.leads_path.read_bytes()
+                with self.assertRaises(ValueError):
+                    score_saved_response(self.folder, [json.loads(before)], receipt)
+                self.assertEqual(self.leads_path.read_bytes(), before)
+
+    def test_batch_isolates_one_bad_receipt_and_never_repays_on_next_selection(self):
+        from qualification import score_saved_response
+        from lead_regulator import load_leads
+        rows, responses = [], []
+        for n in range(5):
+            name = f"Fixture Person {n}"
+            rows.append({"id": str(n), "name": name, "company": "Example Company", "qualification_status": "pending"})
+            result = evaluation()
+            result["prospect_identity"]["name"] = name
+            if n == 0:
+                result["criteria_evaluations"][0].update(evidence=["one claim"], source_urls=["https://a.test","https://b.test"])
+            responses.append(Response(result))
+        self.leads_path.write_text("".join(json.dumps(x) + "\n" for x in rows))
+        self.config["client"].responses.create.side_effect = responses
+        job_id = self.post_job(limit=5).json()["id"]
+        with patch.object(threshold_qual, "init_config", return_value=self.config), \
+             patch.object(threshold_qual, "ensure_work_email", side_effect=AssertionError("Unexpected email call")):
+            self.client.app.state.worker.run_once()
+        result = self.client.get("/api/v1/jobs/" + job_id).json()
+        self.assertEqual(result["status"], "completed_with_holds")
+        self.assertEqual((result["completed"],result["total"],result["result"]["scored"]), (5,5,4))
+        self.assertIn("1 held", result["error"])
+        current = load_leads(self.leads_path)
+        self.assertEqual(self.config["client"].responses.create.call_count, 5)
+        self.assertEqual(threshold_qual.select_research_leads(current, 5), [])
+        with self.assertRaises(ValueError):
+            threshold_qual.select_research_leads(current, 1, "0")
+        self.assertTrue(all("research_hold" not in r for r in current[1:]))
+        self.assertTrue(all(r["qualification_status"] == "needs_review" for r in current))
+        import hashlib
+        held = current[0]["research_hold"]
+        receipt = self.folder / held["response_file"]
+        self.assertEqual(hashlib.sha256(receipt.read_bytes()).hexdigest(), held["sha256"])
+        # Neither a changed receipt nor another person's evidence can displace the held result.
+        before = self.leads_path.read_bytes()
+        data = evaluation()
+        data["prospect_identity"]["name"] = "Fixture Person 0"
+        receipt.write_text(Response(data).model_dump_json())
+        with self.assertRaisesRegex(ValueError, "receipt has changed"):
+            score_saved_response(self.folder, current, receipt, lead_id="0")
+        self.assertEqual(self.leads_path.read_bytes(), before)
+
+    def test_historical_receipt_migration_is_idempotent_and_private(self):
+        from review_saved_research import reconcile_history
+        response = evaluation()
+        response["research_completion_status"] = {"status": "completed_with_unresolved_items"}
+        response["disqualifiers"] = response.pop("identified_disqualifiers")
+        response["criteria_evaluation"] = response.pop("criteria_evaluations")
+        response["criteria_evaluation"][0].update(evidence=["first", "second"], source_urls=["https://one.test", "https://two.test"])
+        response["prospect_identity"]["company"] = response["prospect_identity"].pop("current_company")
+        folder = self.folder / "research_results"
+        folder.mkdir()
+        name = "research_results/response_" + "a"*32 + ".json"
+        (self.folder / name).write_text(Response(response).model_dump_json())
+        raw = (self.folder / name).read_bytes()
+        store = self.client.app.state.store
+        job = store.enqueue("Example", "research", {"limit": 5}, "oldjob")
+        error = f"Research failed. Saved response: {name}. No automatic paid retry."
+        store.finish(job["id"], "failed", result={"old": "retained"}, error=error)
+        before = self.leads_path.read_bytes()
+        for mode in ("different_employer", "ambiguous", "existing_decision", "matched"):
+            input_row = json.loads(before)
+            if mode == "different_employer":
+                input_row["company"] = "Different Employer"
+            elif mode == "existing_decision":
+                input_row["qualification_status"] = "disqualified"
+            self.leads_path.write_text((json.dumps(input_row) + "\n") * (2 if mode == "ambiguous" else 1))
+            initial = self.leads_path.read_bytes()
+            store.finish(job["id"], "failed", result={"old": "retained"}, error=error)
+            reconcile_history(store, self.settings)
+            updated = store.get_job(job["id"])
+            info = updated["result"]["receipt_review_v1"]
+            self.assertEqual(updated["error"], error)
+            self.assertEqual(updated["result"]["old"], "retained")
+            self.assertEqual(info["mandatory_not_strongly_supported"], ["B02"])
+            if mode != "matched":
+                self.assertEqual(initial, self.leads_path.read_bytes())
+            else:
+                self.assertEqual(info["state"], "held_for_offline_review")
+                held = json.loads(self.leads_path.read_text())
+                self.assertEqual(held["qualification_status"], "needs_review")
+                self.assertNotIn("qualification_score", held)
+                self.assertEqual(held["research_hold"]["response_file"], name)
+            saved = self.leads_path.read_bytes()
+            reconcile_history(store, self.settings)
+            self.assertEqual(saved, self.leads_path.read_bytes())
+        self.assertEqual((self.folder / name).read_bytes(), raw)
+        self.config["client"].responses.create.assert_not_called()
 
     def test_sdk_serializes_structured_web_research_without_network(self):
         import httpx

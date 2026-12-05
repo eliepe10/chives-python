@@ -1,5 +1,6 @@
 """One durable job worker; provider calls never run in HTTP handlers."""
 
+import os
 import threading
 
 from campaigns import load_filters
@@ -10,6 +11,14 @@ from email_delivery import EmailBudget, EmailDeliveryBlocked, enrich_saved_quali
 import source_leads
 import threshold_qual
 from .settings import campaign_path, response_path
+
+
+def safe_validation_message(exc):
+    message = str(exc)
+    for key, value in os.environ.items():
+        if len(value) >= 4 and any(word in key.upper() for word in ("KEY", "TOKEN", "PASSWORD", "SECRET")):
+            message = message.replace(value, "[redacted]")
+    return message[:1500]
 
 
 class Worker:
@@ -47,12 +56,7 @@ class Worker:
             self.store.finish(job["id"], "failed", error=str(exc))
         except ResearchResultError as exc:
             # This is our validation message, never a raw provider exception.
-            import os
-            message = str(exc)
-            for key, value in os.environ.items():
-                if len(value) >= 4 and any(word in key.upper() for word in ("KEY", "TOKEN", "PASSWORD", "SECRET")):
-                    message = message.replace(value, "[redacted]")
-            self.store.finish(job["id"], "failed", error=message[:1500])
+            self.store.finish(job["id"], "failed", error=safe_validation_message(exc))
             print(f'DEV: api_worker says: "Job {job["id"]} needs saved-response review. No research retry started."')
         except Exception as exc:
             # Provider exceptions can contain credentials or raw request data.
@@ -60,7 +64,19 @@ class Worker:
             print(f'DEV: api_worker says: "Job {job["id"]} failed ({type(exc).__name__}). Existing results are preserved."')
             self.store.finish(job["id"], "failed", error=f"{type(exc).__name__}: job could not finish. Check server configuration and saved responses before retrying.")
         else:
-            self.store.finish(job["id"], "completed", result=result)
+            if job["action"]=="full_cycle" and result.get("stage")=="paused":
+                self.store.finish(job["id"], "paused", result=result, error=result["reason"])
+                return True
+            holds = result.get("research_holds", []) if isinstance(result, dict) else []
+            if holds:
+                status = "completed_with_holds" if result["scored"] else "failed"
+                if job["action"] == "full_cycle":
+                    status = "completed_with_holds"
+                summary = (f'{result["scored"]} scored; {len(holds)} held for offline review. '
+                           + holds[0].get("message", "The original response is retained. No automatic paid retry."))
+                self.store.finish(job["id"], status, result=result, error=summary[:1500])
+            else:
+                self.store.finish(job["id"], "completed", result=result)
             print(f'DEV: api_worker says: "Job {job["id"]} finished. Results are saved."')
         return True
 
@@ -69,6 +85,9 @@ class Worker:
         payload = job["payload"]
         path = folder / "leads.jsonl"
         action = job["action"]
+        if action == "full_cycle":
+            from .full_cycle import full_cycle
+            return full_cycle(self, job, folder)
         if action == "import":
             return regulate_leads(path, incoming_leads=payload["leads"])
         if action == "regulate":
@@ -105,20 +124,31 @@ class Worker:
             return {"processed": 0, "decisions": [], "email_enrichment": emails}
         config = threshold_qual.init_config(folder)
         config["email_budget"] = budget
-        decisions = []
-        for lead in selected:
+        decisions, holds = [], []
+        for index, lead in enumerate(selected, 1):
             if self.stopping.is_set():
                 raise InterruptedError()
-            threshold_qual.research_lead(lead, config)
             identity = lead.get("id") or lead.get("apollo_id")
+            try:
+                threshold_qual.research_lead(lead, config)
+            except ResearchResultError as exc:
+                # One completed provider response failed validation for this person only.
+                # The request input now owns a durable hold. All other errors still stop.
+                holds.append({"lead_id": identity, "response_file": exc.response_file,
+                              "message": safe_validation_message(exc)})
+                self.store.progress(job["id"], index, len(selected))
+                continue
             for current in load_leads(path):
                 if (identity is not None and str(identity) in {str(current.get("id")), str(current.get("apollo_id"))}) or (identity is None and current.get("name") == lead.get("name")):
                     decisions.append({"lead_id": identity, "name": current.get("name"), "score": current.get("qualification_score"), "status": current.get("qualification_status"),
                                       "email_status": current.get("email_status"), "email_enrichment": current.get("email_enrichment")})
                     break
-            self.store.progress(job["id"], len(decisions), len(selected))
+            self.store.progress(job["id"], index, len(selected))
             if budget.blocked:
                 raise EmailDeliveryBlocked(budget.blocked + " Saved research is preserved. No further provider requests were sent in this job.")
+        if holds:
+            return {"processed": len(selected), "scored": len(decisions), "decisions": decisions,
+                    "research_holds": holds, "email_enrichment": [], "lookups_attempted": budget.used}
         emails = enrich_saved_qualified(folder, config.get("email_budget", EmailBudget(0)),
                                        exclude={lead.get("id") or lead.get("apollo_id") for lead in selected},
                                        max_records=max(0, payload["limit"] - budget.used))

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
+from receipt_format import normalize_receipt
 from campaigns import qualification_logic_path
 from lead_regulator import save_leads
 
@@ -220,10 +221,10 @@ def _company_key(value):
     return " ".join(words)
 
 
-def score_saved_response(campaign_dir, leads, response_path, lead_id=None, *, rules=None):
+def score_saved_response(campaign_dir, leads, response_path, lead_id=None, *, rules=None, preview=False):
     """Match the research to one lead and atomically save its qualification."""
     campaign_dir = Path(campaign_dir)
-    research = read_research(response_path)
+    research = normalize_receipt(read_research(response_path))
     decision = score_research(research, load_scoring_rules(campaign_dir) if rules is None else rules)
     identity = research["prospect_identity"]
     name = _text_key(identity["name"])
@@ -273,6 +274,16 @@ def score_saved_response(campaign_dir, leads, response_path, lead_id=None, *, ru
     updated[index]["qualification"] = {
         **decision, "research_source": str(Path(response_path).resolve()), "research": research,
     }
+    hold = lead.get("research_hold")
+    if hold:
+        receipt = Path(response_path).resolve()
+        if receipt != (campaign_dir / hold["response_file"]).resolve():
+            raise ValueError("This lead is held for a different saved receipt. Review before replacing it.")
+        if hashlib.sha256(receipt.read_bytes()).hexdigest() != hold["sha256"]:
+            raise ValueError("The held receipt has changed. The qualification was not updated.")
+        updated[index].pop("research_hold", None)
+    if preview:
+        return decision
     save_leads(campaign_dir / "leads.jsonl", updated)
     print(f'DEV: qualification says: "Saved {lead_name}: {decision["score"]:g}/{decision["maximum_score"]:g}, {decision["qualification_status"]}."')
     return decision
