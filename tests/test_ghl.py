@@ -28,8 +28,27 @@ class ConnectionTests(unittest.TestCase):
         calls = self.conn.request.call_args_list
         self.assertEqual([c.args[:2] for c in calls], [
             ("GET", "/workflows?locationId=fixture"), ("POST", "/contacts/search"),
-            ("GET", "/emails/locations/fixture/campaigns/stats/workflow-campaigns/promo")])
+            ("GET", "/emails/stats/location/fixture/workflow-campaigns/promo")])
         self.assertEqual(json.loads(calls[1].args[2])["pageLimit"], 1)
+        for call in calls:
+            headers = call.kwargs.get("headers") or call.args[3]
+            self.assertEqual(headers["Version"], "2021-07-28")
+
+    def test_workflow_404_retries_once_with_trailing_slash(self):
+        self.conn.getresponse.side_effect = [Mock(status=404), Mock(status=200, read=Mock(
+            return_value=b'{"workflows":[]}')), Mock(status=200, read=Mock(return_value=b'{"contacts":[]}'))]
+        result = ghl.check()
+        self.assertEqual(result["workflows"], "ok")
+        self.assertEqual(result["contacts"], "ok")
+        self.assertEqual(self.conn.request.call_args_list[1].args[:2], ("GET", "/workflows/?locationId=fixture"))
+
+    def test_repeated_not_found_stops(self):
+        self.conn.getresponse.return_value = Mock(status=404)
+        result = ghl.check()
+        self.assertEqual(result["workflows"], "http_404")
+        self.assertEqual(result["contacts"], "not_checked")
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.conn.request.call_count, 2)
 
     def test_missing_token_or_invalid_id_never_connects(self):
         for key, value in [("GHL_API_TOKEN", ""), ("GHL_LOCATION_ID", "../"), ("GHL_WORKFLOW_ID", "?")]:

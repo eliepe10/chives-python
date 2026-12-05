@@ -12,7 +12,7 @@ HOST = "services.leadconnectorhq.com"
 
 def _request(token, path, search=None):
     # The only POST is a contact search. Never follow redirects with a token.
-    headers = {"Authorization": "Bearer " + token, "Version": "v3", "Accept": "application/json"}
+    headers = {"Authorization": "Bearer " + token, "Version": "2021-07-28", "Accept": "application/json"}
     conn = HTTPSConnection(HOST, timeout=8)
     try:
         if search is None:
@@ -47,7 +47,10 @@ def check():
         return {"ok": False, "configuration": "invalid_workflow_id"}
     result = {"ok": False, "workflows": "not_checked", "contacts": "not_checked",
               "statistics": "not_checked" if workflow else "workflow_id_required"}
-    state, data = _request(token, "/workflows?" + urlencode({"locationId": loc}))
+    query = urlencode({"locationId": loc})
+    state, data = _request(token, "/workflows?" + query)
+    if state == "http_404":
+        state, data = _request(token, "/workflows/?" + query)
     result["workflows"] = state
     if state != "ok":
         return result
@@ -66,7 +69,7 @@ def check():
         if not any(x.get("id") == workflow for x in flows):
             result["statistics"] = "workflow_not_found"
         else:
-            state, data = _request(token, f"/emails/locations/{loc}/campaigns/stats/workflow-campaigns/{workflow}")
+            state, data = _request(token, f"/emails/stats/location/{loc}/workflow-campaigns/{workflow}")
             result["statistics"] = state
             if state == "ok" and (data.get("sourceId") != workflow or data.get("locationId") != loc
                                   or data.get("source") != "workflow-campaigns"
