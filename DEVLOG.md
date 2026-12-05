@@ -27,6 +27,28 @@ limits, explicit consent, provider errors, duplicate identities and lost ACKs.
 No production batch, paid lookup, research request or outreach was started for
 this implementation. Hosted deployment and runtime activation are tracked below.
 
+### Hosted integration and activation
+
+The frontend workspace ran the exact `eebdbaa` Python worker and reviewed connector
+against its actual hosted SQLite store using 14 synthetic provider responses.
+Three valid fixtures became redacted client-visible cards. Both simulated
+disconnect cases recovered after stop/restart with zero repeated lookups; all
+14 hosted checks passed. Provider opt-out and suppression fields remain intact.
+
+Hostinger release 1.4.20 is deployed. Its connector download, repository source
+and installed iMac connector match SHA256
+`9b0f3b7a2d43249528a199aad6653c99aebf381e3670f65dadc1cdc3f1d9304e`.
+The existing live Full Cycle job was allowed to finish before activation. After
+the owner restarted Python, `/health` returned 1.0.5, and authenticated `/server`
+confirmed the backlog capability and configured enrichment key. A 556-record
+request with `confirm_live:false` returned 422 and added no job. The short-lived
+verification session was revoked.
+
+Independently inspected `/operator` in Safari: it now reports the paired iMac
+and Python API connected and separates eligible unattempted records from
+unavailable, held and reserved records. Its link opens
+`/control/python#hosted-email`. No production email-backlog batch was started.
+
 ## December 5, 2026 — Verified catch-all receipts (1.0.4)
 
 The authorized one-person live test exposed a blanket catch-all rejection. Apollo
