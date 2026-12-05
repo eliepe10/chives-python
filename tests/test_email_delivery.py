@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import io
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -101,6 +102,29 @@ class EmailDeliveryTests(unittest.TestCase):
         result = self.client.post(self.url + "/jobs", json={"action": "research", "confirm_live": True, "email_lookup_limit": None}, headers={"Idempotency-Key": "second-job"})
         self.assertEqual(result.status_code, 202)
         self.assertIsNone(self.client.app.state.store.claim()["payload"]["email_lookup_limit"])
+
+    def test_paired_connector_controls_settings_and_enrichment_job_end_to_end(self):
+        spec = importlib.util.spec_from_file_location("email_connector_test", Path(__file__).resolve().parents[1] / "connectors/chives_python_connector.py")
+        connector = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(connector)
+        token = self.client.headers["Authorization"].removeprefix("Bearer ")
+        def local(method, path, body=None, headers=None):
+            response = self.client.request(method, path, json=body, headers=headers)
+            return response.status_code, response.json()
+        common = {"token": token, "campaign": "Example"}
+        with patch.object(connector, "local", side_effect=local):
+            status, saved = connector.execute({"op": "save-email-settings", **common, "settings": {"max_lookups_per_job": 100}})
+            self.assertEqual(status, 200)
+            self.assertEqual(saved["max_lookups_per_job"], 100)
+            self.assertEqual(connector.execute({"op": "email-settings", **common})[1]["max_lookups_per_job"], 100)
+            status, job = connector.execute({"op": "start", **common, "key": "offline-key-123456789",
+                                             "job": {"action": "enrich", "limit": 500, "confirm_live": True}})
+            self.assertEqual(status, 202)
+            claimed = self.client.app.state.store.claim()
+            self.assertEqual(claimed["payload"]["limit"], 500)
+            self.assertEqual(claimed["payload"]["email_lookup_limit"], 100)
+            self.assertEqual(connector.execute({"op": "save-email-settings", **common,
+                                               "settings": {"max_lookups_per_job": True}})[0], 400)
 
     def test_existing_qualified_lead_gets_email_without_repeating_research(self):
         self.qualified()

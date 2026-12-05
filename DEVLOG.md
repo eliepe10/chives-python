@@ -28,7 +28,7 @@
   confirm the address. Reusing a completed lookup checks its verification receipt.
 - Fixed an API idempotency-header variable that was overwritten during provider
   preflight; independent job submissions retain their own idempotency keys.
-- **120 offline tests passed**, including **42 repository tests** and 78 older
+- **121 offline tests passed**, including **43 repository tests** and 78 older
   workspace tests. New tests cover research-to-email, email-only jobs, saved
   dashboard settings and snapshots, adjustable values above 25, provider-key
   fallback, identity matching, privacy gates, receipts, interruption, and repeat
