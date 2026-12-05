@@ -147,7 +147,11 @@ def full_cycle(worker, job, folder):
                         counts["researched"]+=1
                     except ResearchResultError as exc:
                         counts["held"]+=1;holds.append(exc.response_file);continue
-                found=[r for r in load_leads(roster) if aid in ids(r)]
+            # Let all granted candidates compete before a lookup locks a company.
+            assessed = load_leads(roster) if allow else []
+            for aid in allow:
+                if worker.stopping.is_set():raise InterruptedError()
+                found=[r for r in assessed if aid in ids(r)]
                 if len(found)!=1 or found[0].get("research_hold") or blocked(found[0]):continue
                 r=found[0]
                 if r.get("qualification_status")!="qualified" or (r.get("qualification") or {}).get("qualification_status")!="qualified":continue

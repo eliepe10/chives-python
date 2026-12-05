@@ -43,6 +43,7 @@ class Cases(unittest.TestCase):
         self.people=[make_person(n) for n in range(10)]
         self.pages=[self.people[n] for n in (1,1,2,3,4,5,6,7)]
         self.pages[0]={**self.people[1],"name":"","first_name":"Riley","last_name_obfuscated":"B***"}
+        self.partial_criteria = {(3, 2)}
         self.paid_search=[];self.researched=[];self.looked=[]
         def search(filters,*,page,per_page):
             self.paid_search.append(page)
@@ -51,7 +52,7 @@ class Cases(unittest.TestCase):
             original=json.loads(kwargs["input"].split("PROSPECT DATA:\n\n")[-1]);n=int(original['id'],16);self.researched.append(n)
             person=self.people[n];name=person["name"];company=person["organization"]["name"]
             return Response(with_outreach(dict(prospect_identity=dict(name=name,current_company=company,current_position="Founder",identity_verification_status="verified",identity_evidence=[]),
-                criteria_evaluations=[dict(criterion_id=f"C0{i}",status="partially_supported" if n==3 and i==2 else "strongly_supported",
+                criteria_evaluations=[dict(criterion_id=f"C0{i}",status="partially_supported" if (n, i) in self.partial_criteria else "strongly_supported",
                 assessment="The public source describes the individual.",evidence=[dict(fact=["Led industry research for a decade.","Directs an established multi-person practice.","Authored a series of public teaching modules."][min(i-1,2)],source_url=person["organization"]["website_url"]+"/about")]) for i in range(1,7)],
                 identified_disqualifiers=dict(confirmed=[],unknown=[],not_established=[]),unresolved_information=[],research_completion_status="Complete")))
         model=Mock();model.responses.create.side_effect=response
@@ -121,6 +122,17 @@ class Cases(unittest.TestCase):
         self.assertEqual(self.post(2).json()["id"],j["id"]);self.assertFalse(self.client.app.state.worker.run_once())
         # A later goal must add a different card.
         second=self.run_goal(1);self.assertEqual(second["result"]["visible_to_sean"],1);self.assertEqual(self.looked[-1],7)
+    def test_same_company_stronger_second_candidate_gets_only_lookup(self):
+        self.partial_criteria.add((5, 4))
+        self.people[6]["organization"] = self.people[5]["organization"].copy()
+        self.pages = [self.people[5], self.people[6]]
+        job = self.run_goal(2)
+        self.assertEqual(self.researched, [5, 6])
+        self.assertEqual(self.looked, [6])
+        self.assertEqual(job["result"]["visible_to_sean"], 1)
+        self.assertEqual(job["result"]["outreach_held"], 1)
+        self.assertEqual(job["result"]["lookups_attempted"], 1)
+
     def test_budget_pauses_with_exact_shortfall(self):
         j=self.run_goal(500,email_lookup_limit=1);self.assertEqual(j["status"],"paused",j)
         self.assertEqual(j["result"]["remaining"],"500");self.assertEqual(self.looked,[1]);self.assertIn("limit",j['error'])
