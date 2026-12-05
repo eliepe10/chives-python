@@ -28,6 +28,22 @@ with the separately merged 1.0.3 receipt-hold behavior. They are unrelated to th
 email change. Hosted compatibility and actual Sean assignment are verified
 separately from the local receipt recovery.
 
+### Production verification
+
+Hostinger release 1.4.18 added the corresponding hosted validation. The production
+download, reviewed repository connector and installed iMac connector match SHA256
+`3a81b980b40950f256f660390ee1238c28f249d598a1e093efae1800de4c5f7c`.
+After the owner restarted Python and entered the password locally, `/health`
+returned version 1.0.4 and status `ok`.
+
+Independently checked the real owner controls: the live-test identity has exactly
+one visible assignment, and its private review says `Verified work email`.
+Sean's actual preview increased from 74 to 75 qualified prospects; the new card's
+company and evidence match the saved research. Existing contact-sharing restrictions
+remain enabled. No new provider requests were made during receipt recovery or
+delivery verification, and no outreach was sent. Private contact data and receipts
+are excluded from Git.
+
 ## December 5, 2026 — Full Cycle delivery targets (1.0.3)
 
 Full Cycle accepts the desired number of new qualified people with verified individual work emails visible in Sean’s workspace. It pages through configured Apollo searches, checks suppressions, reuses saved research, enriches after qualification and reconciles against hosted assignment receipts. The stored campaign email limit applies across the entire goal. Duplicates, pre-existing cards, research holds and failed email checks receive no delivery credit. Provider errors, budget exhaustion and search depletion retain the partial count. The hosted console checks both worker and connector capabilities.
