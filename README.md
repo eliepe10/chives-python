@@ -6,6 +6,14 @@ See [DEVLOG.md](DEVLOG.md) for published changes, verification, and remaining wo
 
 ## Current status
 
+As of December 5, the iMac API is running `1.0.2`, and the frontend task reports
+hosted dashboard release `1.4.16` deployed. The production API's saved-setting
+read/save/read check passed at 100 and was restored to all qualifying records in
+the selected batch (`null`). The hosted connector matches the installed source.
+The signed-in production dashboard also passed a save/reload check at 100 and
+was restored to All qualifying leads in the batch. No paid provider jobs were
+run for these deployment checks.
+
 The command-line workflow and authenticated Python API support sourcing,
 regulation, research, automatic scoring, and saved campaign records. The hosted
 Chives console connects to the iMac through a paired outbound connector. Its

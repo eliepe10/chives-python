@@ -1,5 +1,34 @@
 # Development log
 
+## December 5, 2026 — Runtime activation and hosted dashboard deployment
+
+- The owner approved coordination with the separate Chives Frontend chat. The
+  backend contract, connector operations, and exact reviewed connector checksum
+  were sent there for the hosted control and device-allowlist deployment.
+- The owner restarted Python. The actual iMac `/health` endpoint returned HTTP
+  200 and version `1.0.2`; the production-origin preflight also returned 200.
+- An authenticated production API read/save/read check successfully set the
+  campaign maximum to 100, then restored the previous all-qualifying-in-batch
+  value (`null`). The short-lived local test session was revoked afterward.
+- The frontend task reports Hostinger release `1.4.16` live, preserving 629
+  prospects, 1,585 inbox records, and Sean's 74 existing cards, with sending off.
+- Independently downloaded the production connector and verified its SHA256
+  matches both the reviewed source and installed iMac connector:
+  `80b52336f3617d10359604b52869f420823b770eeed97cb0d54ef53f583fee92`.
+- The dashboard/connector/settings flow passed an isolated read/save/read and
+  restart test in the frontend workspace. After the owner unlocked the Mac and
+  signed in, the real production dashboard displayed Python API `1.0.2` and the
+  new Automatic work-email lookup controls.
+- In the signed-in production dashboard, selected a custom maximum of 100,
+  saved it, and used Reload saved limit to read it back. Restored All qualifying
+  leads in the batch and saved again. The UI confirmed "Saved and verified.
+  No job was started." This verifies the actual hosted page, device proxy,
+  installed connector, Python API, and campaign settings together.
+- No paid Apollo/OpenAI jobs, outreach, new client assignments, or live email
+  lookups were initiated for these deployment checks. The configured lookup
+  maximum remains all qualifying records in the selected batch, with no fixed
+  five-attempt cap.
+
 ## December 4, 2026 — Automatic email lookup and dashboard settings (1.0.2)
 
 ### Implemented in Python and the connector
