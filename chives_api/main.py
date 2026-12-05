@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, field_validator
 
 from campaigns import discover_campaigns, load_filter_segments, load_filters, select_filters
 from lead_regulator import load_leads
@@ -21,7 +21,7 @@ from .settings import Settings, campaign_path, response_path
 from .storage import Conflict, Store
 from .worker import Worker
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 
 
 class BodyLimit:
@@ -61,14 +61,20 @@ class ImportLeads(BaseModel):
 
 class JobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["regulate", "research", "source", "score", "enrich"]
-    limit: int = Field(default=1, ge=1)
+    action: Literal["regulate", "research", "source", "score", "enrich", "full_cycle"]
+    limit: StrictInt = Field(default=1, ge=1)
+    target: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
     per_page: int = Field(default=5, ge=1, le=100)
     segment: str | None = Field(default=None, min_length=1, max_length=200)
     lead_id: str | None = Field(default=None, max_length=200)
     response_file: str | None = Field(default=None, max_length=500)
-    confirm_live: bool = False
+    confirm_live: bool = Field(default=False, strict=True)
     email_lookup_limit: StrictInt | None = Field(default=None, ge=0)
+
+    @field_validator("target", mode="before")
+    @classmethod
+    def decimal_target(cls, value):
+        return str(value) if type(value) is int else value
 
 
 class EmailSettings(BaseModel):
@@ -90,6 +96,8 @@ def create_app(settings=None, *, start_worker=True):
                 raise RuntimeError("Run exactly one Chives API process/worker per data directory.") from exc
             app.state.store = Store(settings.state_dir / "api.sqlite")
             app.state.store.recover()
+            from review_saved_research import reconcile_history
+            reconcile_history(app.state.store, settings)
             app.state.worker = Worker(app.state.store, settings)
             if start_worker:
                 app.state.worker.start()
@@ -159,7 +167,7 @@ def create_app(settings=None, *, start_worker=True):
         configured = {"openai": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
                       "apollo": bool(os.environ.get("APOLLO_API_KEY", "").strip())}
         return {"version": VERSION, "model": os.environ.get("OPENAI_MODEL", "gpt-6-luna"),
-                "providers_configured": configured,
+                "providers_configured": configured, "full_cycle": True,
                 "configuration_issues": [
                     {"provider": provider, "message": f"Set {key} in the Python project's .env or server environment and restart Python."}
                     for provider, key in (("openai", "OPENAI_API_KEY"), ("apollo", "APOLLO_API_KEY"))
@@ -225,19 +233,27 @@ def create_app(settings=None, *, start_worker=True):
     @app.post("/api/v1/campaigns/{name}/jobs", status_code=202, dependencies=[Depends(require_session)])
     def start_job(name: str, body: JobRequest, key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)]):
         path = folder(name)
-        if body.action in {"research", "source", "enrich"} and not body.confirm_live:
+        if body.action == "full_cycle":
+            from .full_cycle import CAMPAIGN
+            if name != CAMPAIGN or body.target is None or body.model_fields_set - {"action","confirm_live","target","segment","email_lookup_limit"}:
+                raise HTTPException(422, "Full Cycle accepts only Sean’s campaign and its cycle settings.")
+            if not os.environ.get("APOLLO_API_KEY", "").strip():
+                raise HTTPException(422, "Apollo discovery key missing. No request sent.")
+        if body.action in {"research", "source", "enrich", "full_cycle"} and not body.confirm_live:
             raise HTTPException(422, "Set confirm_live=true to request live provider calls.")
         if body.action == "research" and body.limit > 25:
             raise HTTPException(422, "Research batches support up to 25 model requests. Email-only jobs use their own adjustable size.")
-        if body.action in {"research", "enrich"}:
+        if body.action in {"research", "enrich","full_cycle"}:
             email_limit = body.email_lookup_limit if "email_lookup_limit" in body.model_fields_set else email_settings_for(name)["max_lookups_per_job"]
+            if body.action == "full_cycle" and email_limit == 0:
+                raise HTTPException(422, "Email lookup is paused. No job was started.")
             if email_limit != 0 and not enrichment_key_present():
                 raise HTTPException(422, "An Apollo key with People Enrichment access is required for automatic work-email lookup. Add APOLLO_API_KEY or APOLLO_ENRICHMENT_API_KEY to the Python server. No provider request was sent.")
-        if body.action in {"research", "source"}:
-            provider_key = "OPENAI_API_KEY" if body.action == "research" else "APOLLO_API_KEY"
+        if body.action in {"research", "source","full_cycle"}:
+            provider_key = "OPENAI_API_KEY" if body.action != "source" else "APOLLO_API_KEY"
             if not os.environ.get(provider_key, "").strip():
                 raise HTTPException(422, f"{provider_key} is missing on the Python server. Add it to the project's .env or server environment, then restart Python. No provider request was sent.")
-        if body.action == "research":
+        if body.action in {"research","full_cycle"}:
             try:
                 load_scoring_rules(path)
                 instructions = (settings.project_dir / "universal_research_instructions.md").read_text(encoding="utf-8")
@@ -246,9 +262,12 @@ def create_app(settings=None, *, start_worker=True):
                 select_research_leads(load_leads(path / "leads.jsonl"), body.limit, body.lead_id)
             except (ValueError, OSError) as exc:
                 raise HTTPException(422, "Research configuration or lead selection is invalid. Check campaign rules, shared instructions, and the selected lead before starting a paid job.") from exc
-        if body.action == "source":
+        if body.action in {"source","full_cycle"}:
             try:
-                load_filters(path, body.segment)
+                if body.action == "full_cycle" and body.segment is None:
+                    load_filter_segments(path)
+                else:
+                    load_filters(path, body.segment)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
         if body.action == "score":
@@ -256,7 +275,7 @@ def create_app(settings=None, *, start_worker=True):
                 raise HTTPException(422, "response_file is required for saved-response scoring.")
             response_path(path, body.response_file)
         payload = body.model_dump()
-        if body.action in {"research", "enrich"}:
+        if body.action in {"research", "enrich","full_cycle"}:
             payload["email_lookup_limit"] = email_limit
         return enqueue(name, body.action, payload, key)
 
