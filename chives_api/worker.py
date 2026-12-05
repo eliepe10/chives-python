@@ -6,6 +6,7 @@ from campaigns import load_filters
 from lead_regulator import load_leads, regulate_leads
 from qualification import score_saved_response
 from research_contract import ResearchResultError
+from email_delivery import EmailBudget, EmailDeliveryBlocked, enrich_saved_qualified
 import source_leads
 import threshold_qual
 from .settings import campaign_path, response_path
@@ -42,6 +43,8 @@ class Worker:
             result = self.execute(job)
         except InterruptedError:
             self.store.finish(job["id"], "interrupted", error="Worker stopped between leads. Saved results remain available; no automatic retry.")
+        except EmailDeliveryBlocked as exc:
+            self.store.finish(job["id"], "failed", error=str(exc))
         except ResearchResultError as exc:
             # This is our validation message, never a raw provider exception.
             import os
@@ -70,6 +73,16 @@ class Worker:
             return regulate_leads(path, incoming_leads=payload["leads"])
         if action == "regulate":
             return regulate_leads(path)
+        if action == "enrich":
+            if payload.get("confirm_live") is not True:
+                raise ValueError("Live enrichment was not confirmed.")
+            regulate_leads(path)
+            budget = EmailBudget(payload.get("email_lookup_limit"))
+            emails = enrich_saved_qualified(folder, budget, max_records=payload["limit"])
+            self.store.progress(job["id"], len(emails), len(emails))
+            if budget.blocked:
+                raise EmailDeliveryBlocked(budget.blocked + " Saved research is preserved. No further provider requests were sent in this job.")
+            return {"processed": len(emails), "email_enrichment": emails, "lookups_attempted": budget.used}
         if action == "source":
             if payload.get("confirm_live") is not True:
                 raise ValueError("Live sourcing was not confirmed.")
@@ -84,9 +97,14 @@ class Worker:
         regulate_leads(path)
         selected = threshold_qual.select_research_leads(load_leads(path), payload["limit"], payload.get("lead_id"))
         self.store.progress(job["id"], 0, len(selected))
+        budget = EmailBudget(payload.get("email_lookup_limit"))
         if not selected:
-            return {"processed": 0, "decisions": []}
+            emails = enrich_saved_qualified(folder, budget, max_records=payload["limit"])
+            if budget.blocked:
+                raise EmailDeliveryBlocked(budget.blocked + " Saved research is preserved. No further provider requests were sent in this job.")
+            return {"processed": 0, "decisions": [], "email_enrichment": emails}
         config = threshold_qual.init_config(folder)
+        config["email_budget"] = budget
         decisions = []
         for lead in selected:
             if self.stopping.is_set():
@@ -95,7 +113,15 @@ class Worker:
             identity = lead.get("id") or lead.get("apollo_id")
             for current in load_leads(path):
                 if (identity is not None and str(identity) in {str(current.get("id")), str(current.get("apollo_id"))}) or (identity is None and current.get("name") == lead.get("name")):
-                    decisions.append({"lead_id": identity, "name": current.get("name"), "score": current.get("qualification_score"), "status": current.get("qualification_status")})
+                    decisions.append({"lead_id": identity, "name": current.get("name"), "score": current.get("qualification_score"), "status": current.get("qualification_status"),
+                                      "email_status": current.get("email_status"), "email_enrichment": current.get("email_enrichment")})
                     break
             self.store.progress(job["id"], len(decisions), len(selected))
-        return {"processed": len(decisions), "decisions": decisions}
+            if budget.blocked:
+                raise EmailDeliveryBlocked(budget.blocked + " Saved research is preserved. No further provider requests were sent in this job.")
+        emails = enrich_saved_qualified(folder, config.get("email_budget", EmailBudget(0)),
+                                       exclude={lead.get("id") or lead.get("apollo_id") for lead in selected},
+                                       max_records=max(0, payload["limit"] - budget.used))
+        if budget.blocked:
+            raise EmailDeliveryBlocked(budget.blocked + " Saved research is preserved. No further provider requests were sent in this job.")
+        return {"processed": len(decisions), "decisions": decisions, "email_enrichment": emails}

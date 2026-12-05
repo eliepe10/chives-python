@@ -11,6 +11,7 @@ from campaigns import (
 from lead_regulator import prepare_leads, regulate_leads
 from qualification import load_scoring_rules, score_saved_response
 from research_contract import ResearchResultError, research_schema
+from email_delivery import EmailBudget, ensure_work_email, enrich_saved_qualified
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -38,6 +39,7 @@ def init_config(campaign=None):
         "tools": [{"type": "web_search"}],
         "qualification_logic": rules,
         "universal_research_instructions": universal,
+        "email_budget": EmailBudget.from_env(),
     }
     print(f'DEV: threshold_qual says: "Configuration ready for {campaign_dir.name}."')
     return config
@@ -128,7 +130,9 @@ def research_lead(lead, config):
         output_schema=research_schema(rules["criteria"]),
     )
     print('DEV: threshold_qual says: "Research request complete for this lead."')
-    save_and_score_research(response, lead, {**config, "campaign_dir": campaign_dir}, rules=rules)
+    decision = save_and_score_research(response, lead, {**config, "campaign_dir": campaign_dir}, rules=rules)
+    if "email_budget" in config and decision["qualification_status"] == "qualified":
+        ensure_work_email(campaign_dir, lead, config["email_budget"])
     return response
 
 
@@ -207,9 +211,12 @@ def main():
             response_path = in_campaign if in_campaign.is_file() else BASE_DIR / response_path
         score_saved_response(campaign_dir, leads, response_path, lead_id=args.lead_id)
     if args.research:
+        from dotenv import load_dotenv
+        load_dotenv(BASE_DIR / ".env")
         selected = select_research_leads(leads, args.limit, args.lead_id)
         print(f'DEV: threshold_qual says: "Selected {len(selected)} lead(s) for research, scoring and saving."')
         if not selected:
+            enrich_saved_qualified(campaign_dir, EmailBudget.from_env(), max_records=args.limit)
             print('DEV: threshold_qual says: "No pending leads to research. No model requests sent."')
             return
         from openai import OpenAIError
@@ -218,6 +225,13 @@ def main():
             for number, lead in enumerate(selected, start=1):
                 print(f'DEV: threshold_qual says: "Processing lead {number} of {len(selected)}."')
                 research_lead(lead, config)
+                if config.get("email_budget") and config["email_budget"].blocked:
+                    raise RuntimeError(config["email_budget"].blocked + " Saved research is preserved; no further provider requests were sent.")
+            enrich_saved_qualified(campaign_dir, config.get("email_budget", EmailBudget(0)),
+                                   exclude={lead.get("id") or lead.get("apollo_id") for lead in selected},
+                                   max_records=max(0, args.limit - config.get("email_budget", EmailBudget(0)).used))
+            if config.get("email_budget") and config["email_budget"].blocked:
+                raise RuntimeError(config["email_budget"].blocked + " Saved research is preserved; no further provider requests were sent.")
         except OpenAIError as exc:
             raise RuntimeError(f"OpenAI research failed: {exc}") from exc
         print('DEV: threshold_qual says: "Research batch complete. Every successful response was scored and saved."')

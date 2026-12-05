@@ -31,6 +31,9 @@ class Store:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS one_active_job_per_campaign
                     ON jobs(campaign) WHERE status IN ('queued', 'running');
+                CREATE TABLE IF NOT EXISTS campaign_settings(
+                    campaign TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL
+                );
             ''')
 
     @contextmanager
@@ -53,6 +56,20 @@ class Store:
                 return False
             db.execute("INSERT INTO login_attempts VALUES (?,?)", (ip, now))
         return True
+
+    def email_settings(self, campaign):
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM campaign_settings WHERE campaign=?", (campaign,)).fetchone()
+        return json.loads(row["value"]) if row else {}
+
+    def save_email_settings(self, campaign, settings):
+        encoded = json.dumps(settings, allow_nan=False)
+        with self.connect() as db:
+            db.execute("INSERT INTO campaign_settings(campaign,value,updated) VALUES (?,?,?) "
+                       "ON CONFLICT(campaign) DO UPDATE SET value=excluded.value,updated=excluded.updated",
+                       (campaign, encoded, time.time()))
+        print('DEV: api says: "Saved the campaign email lookup setting. It applies to new jobs."')
+        return settings
 
     def create_session(self, seconds):
         token = secrets.token_urlsafe(32)

@@ -239,14 +239,35 @@ def score_saved_response(campaign_dir, leads, response_path, lead_id=None, *, ru
     if len(matches) != 1:
         raise ValueError("Research must match exactly one campaign lead. Use --lead-id to resolve an ambiguous name.")
     index, lead, lead_name = matches[0]
+    partial_discovery_name = False
     if _text_key(lead_name) != name:
-        raise ValueError("Research prospect name does not match the selected lead.")
+        # People Search can return only a first name and masked surname. Bind
+        # the researched identity to the explicitly selected Apollo record and
+        # employer; the email step independently confirms that ID and full name.
+        first = _text_key(lead.get("first_name") or "")
+        organization = lead.get("organization") or {}
+        saved_company = lead.get("company") or (organization.get("name") if isinstance(organization, dict) else None)
+        partial_discovery_name = bool(
+            lead_id is not None and not lead.get("name") and not lead.get("last_name")
+            and first and (name == first or name.startswith(first + " "))
+            and any(re.fullmatch(r"[0-9a-fA-F]{24}", str(lead.get(key) or "")) for key in ("id", "apollo_id"))
+            and identity.get("identity_verification_status") == "verified"
+            and saved_company and identity.get("current_company")
+            and _company_key(saved_company) == _company_key(identity["current_company"])
+        )
+        visible_surname = re.sub(r"[^A-Za-z]", "", str(lead.get("last_name_obfuscated") or ""))
+        if visible_surname and not name.split()[-1].startswith(visible_surname[0].casefold()):
+            partial_discovery_name = False
+        if not partial_discovery_name:
+            raise ValueError("Research prospect name does not match the selected lead.")
     organization = lead.get("organization") or {}
     company = lead.get("company") or (organization.get("name") if isinstance(organization, dict) else None)
     researched_company = identity.get("current_company")
     if company and researched_company and _company_key(company) != _company_key(researched_company):
         raise ValueError("Research company differs from the saved lead; review the identity before scoring.")
     updated = deepcopy(leads)
+    if partial_discovery_name:
+        updated[index]["name"] = identity["name"]
     updated[index]["qualification_status"] = decision["qualification_status"]
     updated[index]["qualification_score"] = decision["score"]
     updated[index]["qualification"] = {

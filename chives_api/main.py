@@ -10,17 +10,18 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt
 
 from campaigns import discover_campaigns, load_filter_segments, load_filters, select_filters
 from lead_regulator import load_leads
 from qualification import load_scoring_rules
 from threshold_qual import select_research_leads
+from email_delivery import EmailBudget, enrichment_key_present
 from .settings import Settings, campaign_path, response_path
 from .storage import Conflict, Store
 from .worker import Worker
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 
 
 class BodyLimit:
@@ -60,13 +61,19 @@ class ImportLeads(BaseModel):
 
 class JobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["regulate", "research", "source", "score"]
-    limit: int = Field(default=1, ge=1, le=25)
+    action: Literal["regulate", "research", "source", "score", "enrich"]
+    limit: int = Field(default=1, ge=1)
     per_page: int = Field(default=5, ge=1, le=100)
     segment: str | None = Field(default=None, min_length=1, max_length=200)
     lead_id: str | None = Field(default=None, max_length=200)
     response_file: str | None = Field(default=None, max_length=500)
     confirm_live: bool = False
+    email_lookup_limit: StrictInt | None = Field(default=None, ge=0)
+
+
+class EmailSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    max_lookups_per_job: StrictInt | None = Field(ge=0)
 
 
 def create_app(settings=None, *, start_worker=True):
@@ -158,7 +165,9 @@ def create_app(settings=None, *, start_worker=True):
                     for provider, key in (("openai", "OPENAI_API_KEY"), ("apollo", "APOLLO_API_KEY"))
                     if not configured[provider]
                 ],
-                "research_output_contract": "chives_research_v1"}
+                "research_output_contract": "chives_research_v1",
+                "email_enrichment": {"configured": enrichment_key_present(), "automatic_after_qualification": True,
+                                     "max_lookups_per_job": EmailBudget.from_env().limit}}
 
     @app.get("/api/v1/campaigns", dependencies=[Depends(require_session)])
     def campaigns():
@@ -184,6 +193,24 @@ def create_app(settings=None, *, start_worker=True):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
+    def email_settings_for(name):
+        saved = app.state.store.email_settings(name)
+        limit = saved.get("max_lookups_per_job", EmailBudget.from_env().limit)
+        return {"campaign": name, "max_lookups_per_job": limit,
+                "configured": enrichment_key_present(), "applies_to": "new_jobs",
+                "mode": "all_qualified_in_batch" if limit is None else "paused" if limit == 0 else "limited"}
+
+    @app.get("/api/v1/campaigns/{name}/email-settings", dependencies=[Depends(require_session)])
+    def email_settings(name: str):
+        folder(name)
+        return email_settings_for(name)
+
+    @app.post("/api/v1/campaigns/{name}/email-settings", dependencies=[Depends(require_session)])
+    def update_email_settings(name: str, body: EmailSettings):
+        folder(name)
+        app.state.store.save_email_settings(name, body.model_dump())
+        return email_settings_for(name)
+
     @app.get("/api/v1/campaigns/{name}/leads", dependencies=[Depends(require_session)])
     def leads(name: str, offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), status: str | None = None):
         records = load_leads(folder(name) / "leads.jsonl")
@@ -198,12 +225,18 @@ def create_app(settings=None, *, start_worker=True):
     @app.post("/api/v1/campaigns/{name}/jobs", status_code=202, dependencies=[Depends(require_session)])
     def start_job(name: str, body: JobRequest, key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)]):
         path = folder(name)
-        if body.action in {"research", "source"} and not body.confirm_live:
+        if body.action in {"research", "source", "enrich"} and not body.confirm_live:
             raise HTTPException(422, "Set confirm_live=true to request live provider calls.")
+        if body.action == "research" and body.limit > 25:
+            raise HTTPException(422, "Research batches support up to 25 model requests. Email-only jobs use their own adjustable size.")
+        if body.action in {"research", "enrich"}:
+            email_limit = body.email_lookup_limit if "email_lookup_limit" in body.model_fields_set else email_settings_for(name)["max_lookups_per_job"]
+            if email_limit != 0 and not enrichment_key_present():
+                raise HTTPException(422, "An Apollo key with People Enrichment access is required for automatic work-email lookup. Add APOLLO_API_KEY or APOLLO_ENRICHMENT_API_KEY to the Python server. No provider request was sent.")
         if body.action in {"research", "source"}:
-            key = "OPENAI_API_KEY" if body.action == "research" else "APOLLO_API_KEY"
-            if not os.environ.get(key, "").strip():
-                raise HTTPException(422, f"{key} is missing on the Python server. Add it to the project's .env or server environment, then restart Python. No provider request was sent.")
+            provider_key = "OPENAI_API_KEY" if body.action == "research" else "APOLLO_API_KEY"
+            if not os.environ.get(provider_key, "").strip():
+                raise HTTPException(422, f"{provider_key} is missing on the Python server. Add it to the project's .env or server environment, then restart Python. No provider request was sent.")
         if body.action == "research":
             try:
                 load_scoring_rules(path)
@@ -222,7 +255,10 @@ def create_app(settings=None, *, start_worker=True):
             if not body.response_file:
                 raise HTTPException(422, "response_file is required for saved-response scoring.")
             response_path(path, body.response_file)
-        return enqueue(name, body.action, body.model_dump(), key)
+        payload = body.model_dump()
+        if body.action in {"research", "enrich"}:
+            payload["email_lookup_limit"] = email_limit
+        return enqueue(name, body.action, payload, key)
 
     @app.get("/api/v1/jobs", dependencies=[Depends(require_session)])
     def jobs(campaign: str | None = None):

@@ -90,6 +90,15 @@ def execute(cmd):
         return local("GET", "/api/v1/jobs?" + urlencode({"campaign": cmd["campaign"]}), headers=headers)
     if op == "filters" and shape("campaign", "token"):
         return local("GET", base + "filters", headers=headers)
+    if op == "email-settings" and shape("campaign", "token"):
+        return local("GET", base + "email-settings", headers=headers)
+    if op == "save-email-settings" and shape("campaign", "token", "settings"):
+        settings = cmd["settings"]
+        if (isinstance(settings, dict) and set(settings) == {"max_lookups_per_job"}
+                and (settings["max_lookups_per_job"] is None or
+                     type(settings["max_lookups_per_job"]) is int and settings["max_lookups_per_job"] >= 0)):
+            return local("POST", base + "email-settings", settings, headers=headers)
+        return 400, None
     if op == "leads" and shape("token", "campaign", "offset", "limit") and counted(cmd["offset"], 0, 999999999) and counted(cmd["limit"], 1, 25):
         return local("GET", base + "leads?" + urlencode({"offset": cmd["offset"], "limit": cmd["limit"]}), headers=headers)
     if op == "start" and shape("token", "campaign", "job", "key") and matches(cmd["key"], r"[A-Za-z0-9_-]{16,128}"):
@@ -99,7 +108,14 @@ def execute(cmd):
         a = job.get("action")
         common = {"action", "confirm_live"}
         if ((a == "regulate" and set(job) == common and job["confirm_live"] is False) or
-            (a == "research" and set(job) == common | {"limit"} and job["confirm_live"] is True and counted(job["limit"], 1, 25)) or
+            (a == "research" and set(job) in (common | {"limit"}, common | {"limit", "email_lookup_limit"})
+             and job["confirm_live"] is True and counted(job["limit"], 1, 25)
+             and ("email_lookup_limit" not in job or job["email_lookup_limit"] is None
+                  or type(job["email_lookup_limit"]) is int and job["email_lookup_limit"] >= 0)) or
+            (a == "enrich" and set(job) in (common | {"limit"}, common | {"limit", "email_lookup_limit"})
+             and job["confirm_live"] is True and type(job["limit"]) is int and job["limit"] >= 1
+             and ("email_lookup_limit" not in job or job["email_lookup_limit"] is None
+                  or type(job["email_lookup_limit"]) is int and job["email_lookup_limit"] >= 0)) or
             (a == "source" and set(job) in (common | {"per_page"}, common | {"per_page", "segment"}) and job["confirm_live"] is True
              and counted(job["per_page"], 1, 100) and ("segment" not in job or matches(job["segment"], r"[A-Za-z0-9 _-]{1,150}")))):
             headers["Idempotency-Key"] = cmd["key"]

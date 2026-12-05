@@ -43,64 +43,95 @@ def search_apollo(filters, *, page=1, per_page=10):
         if not isinstance(data, dict) or not isinstance(data.get("people"), list):
             raise ValueError("Apollo returned an unexpected response (missing people list).")
         print(f'DEV: source_leads says: "Search returned {len(data["people"])} candidate(s)."')
-        return data["people"]
+        return [({**person, "apollo_id": person["person_id"]}
+                 if isinstance(person, dict) and person.get("person_id") and not person.get("apollo_id") else person)
+                for person in data["people"]]
     finally:
         conn.close()
         print('DEV: source_leads says: "Search connection closed."')
 
-def enrich_person(person_id):
-    """Return an Apollo person with a verified work email, or None. One request."""
-    import re
-    from urllib.parse import urlsplit
+class ApolloEnrichmentError(RuntimeError):
+    def __init__(self, status_code):
+        self.status_code = status_code
+        super().__init__(f"Apollo enrichment returned HTTP {status_code}.")
 
+
+def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_path=None):
+    """Return an Apollo person with a verified work email, or None. One request."""
     print('DEV: source_leads says: "Preparing enrichment for one candidate."')
-    if not isinstance(person_id, str) or not person_id.strip():
-        raise ValueError("Provide a person ID from Apollo People Search.")
-    person_id = person_id.strip()
-    key = os.environ.get("APOLLO_ENRICHMENT_API_KEY", "").strip()
+    if person_id is not None:
+        if not isinstance(person_id, str) or not person_id.strip():
+            raise ValueError("Provide a person ID from Apollo People Search.")
+        person_id = person_id.strip()
+    elif not (isinstance(name, str) and name.strip() and isinstance(organization_name, str) and organization_name.strip()):
+        raise ValueError("Provide an Apollo person ID or a full name and company.")
+    key = (os.environ.get("APOLLO_ENRICHMENT_API_KEY", "").strip()
+           or os.environ.get("APOLLO_API_KEY", "").strip())
     if not key:
-        raise ValueError("Set APOLLO_ENRICHMENT_API_KEY in this terminal.")
+        raise ValueError("Set an Apollo key with People Enrichment access on the Python server.")
 
     conn = HTTPSConnection(HOST, timeout=20)
     try:
-        path = "/api/v1/people/match?" + urlencode({"id": person_id})
+        query = {"id": person_id} if person_id else {"name": name, "organization_name": organization_name}
+        query.update({flag: "false" for flag in (
+            "reveal_personal_emails", "reveal_phone_number", "run_waterfall_email", "run_waterfall_phone")})
+        path = "/api/v1/people/match?" + urlencode(query)
         conn.request("POST", path, body=b"",
                      headers={"X-Api-Key": key, "Accept": "application/json"})
         response = conn.getresponse()
         print(f'DEV: source_leads says: "Apollo enrichment returned HTTP {response.status}."')
-        if response.status == 429:
-            delay = response.getheader("Retry-After", "unspecified")
-            raise RuntimeError(f"Apollo rate limited enrichment. Retry-After: {delay}.")
         if response.status != 200:
-            raise RuntimeError(f"Apollo enrichment returned HTTP {response.status}.")
+            raise ApolloEnrichmentError(response.status)
         data = json.load(response)
+        if receipt_path is not None:
+            with Path(receipt_path).open("x", encoding="utf-8") as handle:
+                json.dump(data, handle, ensure_ascii=False, allow_nan=False)
+                handle.flush()
+                os.fsync(handle.fileno())
     finally:
         conn.close()
         print('DEV: source_leads says: "Enrichment connection closed."')
 
     if not isinstance(data, dict) or "person" not in data:
         raise ValueError("Unexpected Apollo enrichment response.")
-    person = data["person"]
+    return verified_work_person(data["person"], person_id=person_id, name=name, organization_name=organization_name)
+
+
+def verified_work_person(person, *, person_id=None, name=None, organization_name=None):
+    """Validate identity and individual work email without making a request."""
+    import re
+    from urllib.parse import urlsplit
+    from qualification import _company_key, _text_key
+
     if person is None:
         print('DEV: source_leads says: "No enrichment match. Skipping this candidate."')
         return None
     if not isinstance(person, dict):
         raise ValueError("Unexpected Apollo person format.")
-    if person.get("match_confidence") == "none":
+    if person.get("match_confidence") in {"none", "low"}:
         print('DEV: source_leads says: "Match confidence is none. Skipping this candidate."')
         return None
-    if person.get("id") != person_id:
+    if person_id and person.get("id") != person_id:
         raise ValueError("Apollo did not confirm the requested person's ID.")
+    org = person.get("organization") or {}
+    if not isinstance(org, dict):
+        return None
+    if name and _text_key(person.get("name") or " ".join(str(person.get(k) or "") for k in ("first_name", "last_name"))) != _text_key(name):
+        raise ValueError("Apollo returned a different person name.")
+    if organization_name and _company_key(org.get("name") or "") != _company_key(organization_name):
+        raise ValueError("Apollo returned a different employer.")
 
-    if person.get("email_unsubscribed") or person.get("email_domain_catchall") is True:
+    if person.get("email_unsubscribed") or person.get("email_domain_catchall") is True or person.get("email_from_customer") is True:
         print('DEV: source_leads says: "Email is unsubscribed or catch-all. Skipping this candidate."')
         return None
-    email = (person.get("email") or "").strip()
+    email = person.get("email")
+    if not isinstance(email, str):
+        return None
+    email = email.strip()
     if person.get("email_status") != "verified" or email.count("@") != 1:
         print('DEV: source_leads says: "A verified email was not available. Skipping this candidate."')
         return None
     local, host = email.lower().split("@")
-    org = person.get("organization") or {}
     domain = org.get("primary_domain") or urlsplit(org.get("website_url") or "").hostname
     domain = (domain or "").lower().strip().removeprefix("www.").rstrip(".")
     if not domain or not (host == domain or host.endswith("." + domain)):

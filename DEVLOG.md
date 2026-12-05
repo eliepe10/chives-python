@@ -1,5 +1,50 @@
 # Development log
 
+## December 4, 2026 — Automatic email lookup and dashboard settings (1.0.2)
+
+### Implemented in Python and the connector
+
+- Newly research-qualified leads automatically receive an Apollo work-email
+  lookup. Saved qualified leads can finish email lookup without repeating model
+  research. A separate `enrich` API job supports an adjustable email-only batch.
+- Enrichment uses a dedicated `APOLLO_ENRICHMENT_API_KEY` if configured and
+  otherwise uses `APOLLO_API_KEY`. The selected key needs People Enrichment access.
+- Removed the proposed fixed five-attempt default. Authenticated per-campaign
+  settings persist an operator-selected maximum, paused (`0`), or all qualifying
+  records in the selected batch (`null`). Jobs snapshot settings at submission;
+  per-job overrides are supported. Email-only jobs have no 25-record ceiling.
+- Added connector operations to read/save settings and start email-only jobs.
+- Native Apollo search records with masked names can bind a researched full name
+  to an explicitly selected Apollo ID and matching employer. Email lookup then
+  independently checks that exact Apollo ID, full name, and employer.
+- Verified, individual employer-domain email is required. Shared, personal,
+  catch-all, customer-supplied, unsubscribed, low-confidence, and unverified
+  results are rejected. Missing email does not change the research score.
+- Saved attempts before requests and archived responses privately. Completed or
+  uncertain billable lookups are not automatically repeated. Known account,
+  permission, credit, and rate-limit rejections return actionable errors and
+  stop further paid work in the job. Existing research remains saved.
+- Stale imported verification flags are held back when a new lookup cannot
+  confirm the address. Reusing a completed lookup checks its verification receipt.
+- Fixed an API idempotency-header variable that was overwritten during provider
+  preflight; independent job submissions retain their own idempotency keys.
+- **120 offline tests passed**, including **42 repository tests** and 78 older
+  workspace tests. New tests cover research-to-email, email-only jobs, saved
+  dashboard settings and snapshots, adjustable values above 25, provider-key
+  fallback, identity matching, privacy gates, receipts, interruption, and repeat
+  request prevention. Provider calls were simulated.
+
+### Release status
+
+The backend and connector contract is ready for integration. The new hosted
+dashboard control has not been deployed from this local workspace. Its source
+is in the separately maintained Chives Frontend workspace; coordination was
+requested. The Python process also needs a restart to load version `1.0.2`.
+No live Apollo/OpenAI calls, outreach, or production lead edits were performed
+while building this feature. A paid live validation remains owner-triggered.
+
+See `FRONTEND-INTEGRATION.md` for UI fields, operation shapes, and deployment checks.
+
 ## December 4, 2026 — Frontend/Python integration audit
 
 ### Confirmed cause

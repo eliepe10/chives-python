@@ -59,9 +59,40 @@ directory. Check `/health` for the running version.
 
 Provider keys belong in the Python project's private `.env` or its process
 environment. `APOLLO_API_KEY` enables sourcing; `OPENAI_API_KEY` enables research.
-`APOLLO_ENRICHMENT_API_KEY` is used only by the separate enrichment helper, which
-is not automatically called by sourcing. After changing credentials, restart
-the API. The status endpoint reports key presence, not provider validation.
+Research-qualified leads automatically receive an Apollo work-email lookup.
+`APOLLO_ENRICHMENT_API_KEY` can hold a separate key; when blank, enrichment uses
+`APOLLO_API_KEY`. That key needs People Enrichment (`api/v1/people/match`)
+permission as well as search access. After changing credentials, restart the
+API. The status endpoint reports key presence, not provider validation.
+
+There is no fixed five-attempt enrichment default. Each campaign's saved email
+settings support all qualifying leads in the selected batch (`null`), an
+operator-selected nonnegative maximum, or paused (`0`). The setting is saved in
+SQLite and snapshotted into new jobs; changing it does not alter a running job.
+An optional `email_lookup_limit` on a job overrides the saved setting. The
+dashboard setting controls API jobs; `CHIVES_EMAIL_MAX_LOOKUPS_PER_JOB` is an
+optional CLI/default fallback, and blank means all qualifying leads in the batch.
+
+Email lookup runs after scoring in both CLI research and API research jobs. A
+separate API `enrich` job finishes saved qualified leads without another model
+request. Email-only batch size is adjustable and has no research-only 25-record
+ceiling. The qualification rules remain unchanged. Records needing review or
+disqualified records use no enrichment credits.
+
+Every lookup validates the returned person, employer, and verified individual
+work mailbox. Shared, personal, catch-all, customer-supplied, unsubscribed,
+unverified, and identity-mismatched addresses are held back. Phone, personal-email,
+and waterfall options are explicitly disabled. The attempt is saved before the
+request and the response is archived privately. Completed, unavailable, timed-out,
+or malformed lookups are not automatically repeated. Known authentication, credit,
+or rate-limit rejections may be retried by a new explicitly started job after the
+underlying issue is resolved. Account/provider blocks stop further paid work in
+the job and preserve completed research.
+
+The backend and connector implement these controls. The separately hosted
+dashboard must expose them before an operator can adjust them there; see
+[FRONTEND-INTEGRATION.md](FRONTEND-INTEGRATION.md) for the exact contract and
+deployment checklist. This repository does not itself deploy the hosted page.
 
 Live job submissions with missing keys, invalid research rules/instructions, or
 invalid explicit lead selections are rejected before being queued. Model output
