@@ -7,7 +7,10 @@ import sys
 from http.client import HTTPSConnection, HTTPException
 from urllib.parse import urlencode
 
-from campaigns import add_campaign_arguments, load_filters, print_campaigns, resolve_campaign
+from campaigns import (
+    add_campaign_arguments, load_filter_segments, print_campaigns,
+    resolve_campaign, select_filters,
+)
 from lead_regulator import load_leads as load_existing_leads, regulate_leads
 
 HOST = "api.apollo.io"
@@ -135,6 +138,8 @@ def enrich_person(person_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_campaign_arguments(parser)
+    parser.add_argument("--segment", metavar="NAME", help="Search segment to preview or source")
+    parser.add_argument("--list-segments", action="store_true", help="List the campaign's search segments and exit")
     parser.add_argument("--live", action="store_true", help="Send one search to Apollo")
     parser.add_argument(
         "--per-page", type=int, default=10, metavar="N",
@@ -148,12 +153,23 @@ def main():
     if not 1 <= args.per_page <= 100:
         parser.error("--per-page must be between 1 and 100")
     campaign_dir = resolve_campaign(args.campaign)
-    filters = load_filters(campaign_dir)
+    segments = load_filter_segments(campaign_dir)
     output_path = campaign_dir / "leads.jsonl"
     print(f'DEV: source_leads says: "Campaign: {campaign_dir.name}"')
+    if args.list_segments:
+        for name in segments:
+            print(f'DEV: source_leads says: "Available search segment: {name}"')
+        return
+    if args.segment is not None or args.live:
+        filters = select_filters(segments, args.segment)
+        selected = {args.segment or next(iter(segments)): filters}
+    else:
+        selected = segments
     if not args.live:
         print('DEV: source_leads says: "Preview only. No request sent."')
-        print(f'DEV: source_leads says: "Selected filters: {json.dumps(filters)}"')
+        for name, filters in selected.items():
+            print(f'DEV: source_leads says: "Search segment: {name}"')
+            print(f'DEV: source_leads says: "Selected filters: {json.dumps(filters)}"')
         print(f'DEV: source_leads says: "Page size: {args.per_page}. Live output: {output_path} (merges with existing leads)."')
         return
 

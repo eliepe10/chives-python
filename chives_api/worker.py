@@ -64,7 +64,7 @@ class Worker:
             if payload.get("confirm_live") is not True:
                 raise ValueError("Live sourcing was not confirmed.")
             load_leads(path)  # Check storage before requesting new candidates.
-            records = source_leads.search_apollo(load_filters(folder), per_page=payload["per_page"])
+            records = source_leads.search_apollo(load_filters(folder, payload.get("segment")), per_page=payload["per_page"])
             return regulate_leads(path, incoming_leads=records)
         if action == "score":
             regulate_leads(path)

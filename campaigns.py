@@ -1,6 +1,7 @@
 """Find campaign folders and read their local configuration."""
 
 import runpy
+from copy import deepcopy
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -67,20 +68,49 @@ def qualification_logic_path(campaign_dir):
     raise FileNotFoundError(f"Campaign qualification rules not found in {folder}")
 
 
-def load_filters(campaign_dir):
+def load_filter_segments(campaign_dir):
+    """Load named searches, or wrap a legacy FILTERS mapping as 'default'."""
     path = Path(campaign_dir) / "filter_config.py"
     print(f'DEV: campaigns says: "Loading campaign filters from {path}."')
     try:
         config = runpy.run_path(str(path))
     except Exception as exc:
         raise ValueError(f"Could not load filter configuration in {path}: {exc}") from exc
-    if "FILTERS" not in config:
-        raise ValueError(f"Define a FILTERS dictionary in {path}")
-    filters = config["FILTERS"]
-    if not isinstance(filters, dict) or not all(isinstance(key, str) for key in filters):
-        raise ValueError(f"FILTERS must be a dictionary with string keys in {path}")
-    print(f'DEV: campaigns says: "Loaded {len(filters)} filter setting(s). Filters are ready to roll!"')
-    return filters
+    if "SEARCH_FILTERS" in config:
+        segments = config["SEARCH_FILTERS"]
+        if not isinstance(segments, dict) or not segments or not all(
+            isinstance(name, str) and name.strip() for name in segments
+        ):
+            raise ValueError(f"SEARCH_FILTERS must be a nonempty dictionary with nonempty string names in {path}")
+    elif "FILTERS" in config:
+        segments = {"default": config["FILTERS"]}
+    else:
+        raise ValueError(f"Define SEARCH_FILTERS or a FILTERS dictionary in {path}")
+    for name, filters in segments.items():
+        if not isinstance(filters, dict) or not all(isinstance(key, str) for key in filters):
+            raise ValueError(f"Filters for {name!r} must be a dictionary with string keys in {path}")
+    print(f'DEV: campaigns says: "Loaded {len(segments)} search segment(s). Filters are ready to roll!"')
+    return deepcopy(segments)
+
+
+def select_filters(segments, segment=None):
+    """Select one search; never combine separate segment constraints."""
+    if segment is None:
+        if len(segments) != 1:
+            raise ValueError(
+                "Choose a search segment with --segment NAME (API: segment). Available: "
+                + ", ".join(segments)
+            )
+        segment = next(iter(segments))
+    if segment not in segments:
+        raise ValueError(f"Unknown search segment: {segment}. Available: {', '.join(segments)}")
+    print(f'DEV: campaigns says: "Selected search segment: {segment}."')
+    return deepcopy(segments[segment])
+
+
+def load_filters(campaign_dir, segment=None):
+    """Return one segment's filters; single-search campaigns need no selection."""
+    return select_filters(load_filter_segments(campaign_dir), segment)
 
 
 def add_campaign_arguments(parser):

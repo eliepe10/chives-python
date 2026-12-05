@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from campaigns import discover_campaigns, load_filters
+from campaigns import discover_campaigns, load_filter_segments, load_filters, select_filters
 from lead_regulator import load_leads
 from .settings import Settings, campaign_path, response_path
 from .storage import Conflict, Store
@@ -61,6 +61,7 @@ class JobRequest(BaseModel):
     action: Literal["regulate", "research", "source", "score"]
     limit: int = Field(default=1, ge=1, le=25)
     per_page: int = Field(default=5, ge=1, le=100)
+    segment: str | None = Field(default=None, min_length=1, max_length=200)
     lead_id: str | None = Field(default=None, max_length=200)
     response_file: str | None = Field(default=None, max_length=500)
     confirm_live: bool = False
@@ -164,8 +165,14 @@ def create_app(settings=None, *, start_worker=True):
         return {"campaigns": result}
 
     @app.get("/api/v1/campaigns/{name}/filters", dependencies=[Depends(require_session)])
-    def filters(name: str):
-        return {"campaign": name, "filters": load_filters(folder(name))}
+    def filters(name: str, segment: str | None = None):
+        segments = load_filter_segments(folder(name))
+        if segment is None and len(segments) > 1:
+            return {"campaign": name, "segments": segments}
+        try:
+            return {"campaign": name, "filters": select_filters(segments, segment)}
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/api/v1/campaigns/{name}/leads", dependencies=[Depends(require_session)])
     def leads(name: str, offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), status: str | None = None):
@@ -183,6 +190,11 @@ def create_app(settings=None, *, start_worker=True):
         path = folder(name)
         if body.action in {"research", "source"} and not body.confirm_live:
             raise HTTPException(422, "Set confirm_live=true to request live provider calls.")
+        if body.action == "source":
+            try:
+                load_filters(path, body.segment)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
         if body.action == "score":
             if not body.response_file:
                 raise HTTPException(422, "response_file is required for saved-response scoring.")
