@@ -286,6 +286,14 @@ class EmailBacklogTests(unittest.TestCase):
         self.assertNotIn("phone_numbers", result)
         self.assertEqual(result["personal_emails"], [value["email"]])
 
+    def test_malformed_verification_fields_are_held_without_silently_dropping_negatives(self):
+        for changes in ({"email_unsubscribed": "true"}, {"email_domain_catchall": 1},
+                        {"personal_emails": "person@example.org"},
+                        {"contact": {"contact_emails": {"email_unsubscribed": True}}},
+                        {"contact": {"contact_emails": ["invalid"]}}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                provider_projection({**provider(candidate()), **changes})
+
 
 if __name__ == "__main__":
     unittest.main()

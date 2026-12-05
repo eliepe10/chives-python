@@ -1,6 +1,7 @@
 """Email-only work on the hosted inventory; never import or research its leads."""
 
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,26 @@ def provider_projection(person):
         return None
     if not isinstance(person, dict):
         raise ValueError("Unexpected provider person")
+    def checked_flags(value):
+        if not isinstance(value, dict):
+            raise ValueError("Unexpected provider verification object")
+        for field in ("email_domain_catchall", "email_from_customer", "email_unsubscribed",
+                      "revealed_for_current_team", "free_domain"):
+            if value.get(field) is not None and type(value[field]) is not bool:
+                raise ValueError("Unexpected provider verification flag")
+
+    checked_flags(person)
+    contact = person.get("contact")
+    if contact is not None:
+        checked_flags(contact)
+    for value, field in ((person, "employment_history"), (person, "personal_emails"),
+                         (contact or {}, "contact_emails")):
+        if value.get(field) is not None and not isinstance(value[field], list):
+            raise ValueError("Unexpected provider verification list")
+    for item in (contact or {}).get("contact_emails") or []:
+        checked_flags(item)
+    if any(not isinstance(item, str) for item in person.get("personal_emails") or []):
+        raise ValueError("Unexpected personal email format")
     flags = ("email email_status email_domain_catchall email_domain_catchall_verdict email_from_customer "
              "email_unsubscribed extrapolated_email_confidence revealed_for_current_team match_confidence")
     result = subset(person, "id name first_name last_name linkedin_url organization_id contact_id " + flags)
@@ -54,7 +75,6 @@ def provider_projection(person):
     result["employment_history"] = [subset(item, "current organization_id organization_name")
                                     for item in person.get("employment_history") or []
                                     if isinstance(item, dict) and item.get("current") is True]
-    contact = person.get("contact")
     result["contact"] = subset(contact, "id person_id organization_id organization_name name " + flags)
     result["contact"]["contact_emails"] = [subset(item, flags + " free_domain")
                                             for item in (contact.get("contact_emails") or []) if isinstance(item, dict)] if isinstance(contact, dict) else []
@@ -78,7 +98,7 @@ class Bridge:
     def call(self, operation, body):
         try:
             status, result = device.host("email-" + operation, self.key, body)
-        except (OSError, ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError, HTTPException) as exc:
             raise BacklogUnavailable("The dashboard connection could not confirm this email batch. Saved receipts are retained.") from exc
         if status != 200 or not isinstance(result, dict) or result.get("job_id") != body["job_id"]:
             raise BacklogUnavailable("The dashboard did not acknowledge this email batch. No automatic paid retry was made.")

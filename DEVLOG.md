@@ -20,7 +20,7 @@ without a receipt is held rather than automatically paid again. Default hosted
 selection excludes previous attempts and unavailable records. Account errors
 pause the batch with saved partial progress.
 
-Validation: 71 repository tests passed offline, including 16 new backlog checks.
+Validation: 72 repository tests passed offline, including 17 new backlog checks.
 Coverage includes the actual single-request Apollo code with simulated HTTP,
 no OpenAI/search calls, unchanged campaign file, adjustable batches and saved
 limits, explicit consent, provider errors, duplicate identities and lost ACKs.
