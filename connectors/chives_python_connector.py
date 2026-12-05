@@ -156,7 +156,7 @@ def compact(x):
     y["contact"] = subset(x.get("contact"), FLAGS)
     if x.get("qualification_status") != "qualified":
         return y
-    y.update(subset(x, "title industry contact_id organization_id email_status email_domain_catchall email_from_customer extrapolated_email_confidence revealed_for_current_team"))
+    y.update(subset(x, "title industry contact_id organization_id email_status email_domain_catchall email_domain_catchall_verdict match_confidence email_from_customer extrapolated_email_confidence revealed_for_current_team"))
     y["organization"].update(subset(x.get("organization"), "website_url primary_domain industry"))
     # Only send personal addresses that would invalidate a candidate work address.
     contact = x.get("contact") or {}

@@ -1,5 +1,33 @@
 # Development log
 
+## December 5, 2026 — Verified catch-all receipts (1.0.4)
+
+The authorized one-person live test exposed a blanket catch-all rejection. Apollo
+can verify an individual mailbox on a catch-all domain. Such results now require
+verified status, an explicit `allow` verdict, high identity confidence and an
+affirmative reveal flag. Shared, personal, unsubscribed, customer-supplied,
+inferred and unverified addresses remain held. The real catch-all flag, verdict
+and match confidence survive storage and connector transfer.
+
+When enrichment omits an employer domain, matching saved company data can supply
+it; the email itself is never used to infer the employer's domain. A held paid
+receipt can be revalidated locally without another provider call, preserving the
+original receipt and attempt count. The live receipt was recovered this way with
+network access disabled after a public primary source confirmed the company site.
+
+The research instructions also clarify that a criterion asking for public
+business indicators does not require private financial disclosure. Campaign
+criteria, mandatory gates, weights and threshold were unchanged. The live test
+used one discovery search, two model responses and two enrichment requests (one
+permission rejection, one successful response). Original evidence remains private;
+no outreach was sent. A verified email is provider evidence, not a delivery guarantee.
+
+Validation: all 55 repository tests passed offline. Of 78 older workspace checks,
+75 passed; three expect invalid research to leave a lead pending, which conflicts
+with the separately merged 1.0.3 receipt-hold behavior. They are unrelated to this
+email change. Hosted compatibility and actual Sean assignment are verified
+separately from the local receipt recovery.
+
 ## December 5, 2026 — Full Cycle delivery targets (1.0.3)
 
 Full Cycle accepts the desired number of new qualified people with verified individual work emails visible in Sean’s workspace. It pages through configured Apollo searches, checks suppressions, reuses saved research, enriches after qualification and reconciles against hosted assignment receipts. The stored campaign email limit applies across the entire goal. Duplicates, pre-existing cards, research holds and failed email checks receive no delivery credit. Provider errors, budget exhaustion and search depletion retain the partial count. The hosted console checks both worker and connector capabilities.

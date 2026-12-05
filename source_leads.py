@@ -56,7 +56,7 @@ class ApolloEnrichmentError(RuntimeError):
         super().__init__(f"Apollo enrichment returned HTTP {status_code}.")
 
 
-def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_path=None):
+def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_path=None, employer_organization=None):
     """Return an Apollo person with a verified work email, or None. One request."""
     print('DEV: source_leads says: "Preparing enrichment for one candidate."')
     if person_id is not None:
@@ -94,10 +94,11 @@ def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_
 
     if not isinstance(data, dict) or "person" not in data:
         raise ValueError("Unexpected Apollo enrichment response.")
-    return verified_work_person(data["person"], person_id=person_id, name=name, organization_name=organization_name)
+    return verified_work_person(data["person"], person_id=person_id, name=name, organization_name=organization_name,
+                                employer_organization=employer_organization)
 
 
-def verified_work_person(person, *, person_id=None, name=None, organization_name=None):
+def verified_work_person(person, *, person_id=None, name=None, organization_name=None, employer_organization=None):
     """Validate identity and individual work email without making a request."""
     import re
     from urllib.parse import urlsplit
@@ -121,8 +122,19 @@ def verified_work_person(person, *, person_id=None, name=None, organization_name
     if organization_name and _company_key(org.get("name") or "") != _company_key(organization_name):
         raise ValueError("Apollo returned a different employer.")
 
-    if person.get("email_unsubscribed") or person.get("email_domain_catchall") is True or person.get("email_from_customer") is True:
-        print('DEV: source_leads says: "Email is unsubscribed or catch-all. Skipping this candidate."')
+    if (person.get("email_unsubscribed") or person.get("email_from_customer") is True
+            or person.get("extrapolated_email_confidence") is not None
+            or person.get("revealed_for_current_team") is False):
+        print('DEV: source_leads says: "Email is suppressed, inferred, customer supplied, or unrevealed. Holding it."')
+        return None
+    # A catch-all domain alone does not invalidate an individually verified
+    # mailbox. Require affirmative provider metadata; missing/unknown is held.
+    if person.get("email_domain_catchall") is True and not (
+        person.get("email_domain_catchall_verdict") == "allow"
+        and person.get("match_confidence") == "high"
+        and person.get("revealed_for_current_team") is True
+    ):
+        print('DEV: source_leads says: "Catch-all lacks affirmative individual verification. Holding it."')
         return None
     email = person.get("email")
     if not isinstance(email, str):
@@ -133,6 +145,13 @@ def verified_work_person(person, *, person_id=None, name=None, organization_name
         return None
     local, host = email.lower().split("@")
     domain = org.get("primary_domain") or urlsplit(org.get("website_url") or "").hostname
+    # Discovery or operator-reviewed public company data may fill a missing
+    # provider domain. Never derive employer ownership from the email itself.
+    fallback = employer_organization or {}
+    if not domain and isinstance(fallback, dict) and _company_key(fallback.get("name") or "") == _company_key(org.get("name") or ""):
+        domain = fallback.get("primary_domain") or urlsplit(fallback.get("website_url") or "").hostname
+        if domain:
+            org = {**org, **{k: fallback[k] for k in ("primary_domain", "website_url", "domain_evidence") if fallback.get(k)}}
     domain = (domain or "").lower().strip().removeprefix("www.").rstrip(".")
     if not domain or not (host == domain or host.endswith("." + domain)):
         print('DEV: source_leads says: "Email does not match the employer domain. Skipping this candidate."')
@@ -165,7 +184,7 @@ def verified_work_person(person, *, person_id=None, name=None, organization_name
         print('DEV: source_leads says: "Personal email detected. Skipping it."')
         return None
     print('DEV: source_leads says: "Candidate passed the verified work-email checks."')
-    return {**person, "email": email}
+    return {**person, "email": email, "organization": org}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

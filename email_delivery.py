@@ -62,20 +62,28 @@ def ensure_work_email(campaign_dir, lead, budget):
         previous = {}
     retryable_rejection = previous.get("http_status") in {401, 402, 403, 429}
     attempted = isinstance(previous.get("attempts"), int) and previous["attempts"] > 0
-    if attempted and previous.get("status") == "verified":
+    apollo_id = next((str(row[k]) for k in ("apollo_id", "person_id", "id")
+                      if row.get(k) and re.fullmatch(r"[0-9a-fA-F]{24}", str(row[k]))), None)
+    checked = None
+    if attempted:
         try:
             receipt = (Path(campaign_dir) / previous["response_file"]).resolve()
             if not receipt.is_relative_to((Path(campaign_dir) / "research_results").resolve()):
                 raise ValueError("Invalid receipt location")
             saved = json.loads(receipt.read_text(encoding="utf-8"))
             identity_data = row["qualification"]["research"]["prospect_identity"]
-            checked = source_leads.verified_work_person(saved["person"], person_id=row.get("apollo_id"),
-                                                       name=identity_data["name"], organization_name=identity_data["current_company"])
-            if checked and checked["email"] == row.get("email") and row.get("email_status") == "verified":
-                print('DEV: email_delivery says: "Saved verification receipt matches. No repeated email lookup."')
-                return previous
+            if identity_data["identity_verification_status"] != "verified":
+                raise ValueError("Research identity is not verified")
+            checked = source_leads.verified_work_person(
+                saved["person"], person_id=apollo_id, name=identity_data["name"],
+                organization_name=identity_data["current_company"], employer_organization=row.get("organization"))
+            if previous.get("status") == "verified":
+                if checked and checked["email"] == row.get("email") and row.get("email_status") == "verified":
+                    print('DEV: email_delivery says: "Saved verification receipt matches. No repeated email lookup."')
+                    return previous
+                checked = None
         except (OSError, ValueError, KeyError, TypeError):
-            pass
+            checked = None
     # Imported flags alone are not proof that this workflow obtained a matching
     # email. Keep the address for review, but do not let stale verification
     # flags pass the hosted delivery checks while a lookup is pending/failed.
@@ -104,6 +112,21 @@ def ensure_work_email(campaign_dir, lead, budget):
         print(f'DEV: email_delivery says: "Email step: {status}."')
         return result
 
+    def save_verified(person, receipt, attempts):
+        row["email"] = person["email"]
+        row["email_status"] = "verified"
+        row["apollo_id"] = person["id"]
+        row["organization"] = person["organization"]
+        for field in ("email_domain_catchall", "email_domain_catchall_verdict", "match_confidence", "email_unsubscribed", "email_from_customer",
+                  "extrapolated_email_confidence", "revealed_for_current_team", "personal_emails"):
+            if field in person:
+                row[field] = person[field]
+        return store("verified", "Apollo returned a matching verified individual work email.", attempts=attempts, receipt=receipt)
+
+    if checked is not None:
+        print('DEV: email_delivery says: "Revalidated the saved paid receipt. Zero new provider requests."')
+        return save_verified(checked, previous["response_file"], previous["attempts"])
+
     if attempted and not retryable_rejection:
         if previous.get("status") == "verified":
             return store("needs_review", "Saved email verification could not be confirmed from its receipt. No paid repeat was made.", attempts=previous["attempts"])
@@ -125,8 +148,6 @@ def ensure_work_email(campaign_dir, lead, budget):
     company = research_identity.get("current_company")
     if not isinstance(name, str) or not name.strip() or not isinstance(company, str) or not company.strip():
         return store("blocked", "Verified full name and current employer are required for email matching.")
-    apollo_id = next((str(row[k]) for k in ("apollo_id", "person_id", "id")
-                      if row.get(k) and re.fullmatch(r"[0-9a-fA-F]{24}", str(row[k]))), None)
     response_dir = Path(campaign_dir) / "research_results"
     response_dir.mkdir(parents=True, exist_ok=True)
     receipt_path = response_dir / f"email_{uuid4().hex}.json"
@@ -137,7 +158,7 @@ def ensure_work_email(campaign_dir, lead, budget):
     budget.used += 1
     try:
         person = source_leads.enrich_person(apollo_id, name=name, organization_name=company,
-                                           receipt_path=receipt_path)
+                                           receipt_path=receipt_path, employer_organization=row.get("organization"))
     except source_leads.ApolloEnrichmentError as exc:
         messages = {
             401: "Apollo rejected the key. Check the Python server's Apollo credentials.",
@@ -153,17 +174,7 @@ def ensure_work_email(campaign_dir, lead, budget):
         return store("needs_review", "The lookup could not produce a validated matching work email. No automatic paid retry was made.", attempts=1, receipt=receipt)
     if person is None:
         return store("unavailable", "Apollo did not return a verified individual work email. Keep this record private.", attempts=1, receipt=receipt)
-    # Only an independently validated Apollo result may mark an email verified.
-    # A model-generated address or an old imported email cannot take this path.
-    row["email"] = person["email"]
-    row["email_status"] = "verified"
-    row["apollo_id"] = person["id"]
-    row["organization"] = person["organization"]
-    for field in ("email_domain_catchall", "email_unsubscribed", "email_from_customer",
-                  "extrapolated_email_confidence", "revealed_for_current_team", "personal_emails"):
-        if field in person:
-            row[field] = person[field]
-    return store("verified", "Apollo returned a matching verified individual work email.", attempts=1, receipt=receipt)
+    return save_verified(person, receipt, 1)
 
 
 def enrich_saved_qualified(campaign_dir, budget, *, exclude=(), max_records=None):
@@ -178,9 +189,12 @@ def enrich_saved_qualified(campaign_dir, budget, *, exclude=(), max_records=None
         if identity in exclude or lead.get("qualification_status") != "qualified":
             continue
         previous = lead.get("email_enrichment") or {}
-        if previous.get("attempts", 0) and previous.get("http_status") not in {401, 402, 403, 429}:
+        if previous.get("status") == "verified":
             continue
-        results.append(ensure_work_email(campaign_dir, lead, budget))
+        result = ensure_work_email(campaign_dir, lead, budget)
+        if result == previous:
+            continue
+        results.append(result)
         if budget.exhausted or budget.blocked:
             break
     return results

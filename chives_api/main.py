@@ -21,7 +21,7 @@ from .settings import Settings, campaign_path, response_path
 from .storage import Conflict, Store
 from .worker import Worker
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 
 
 class BodyLimit:

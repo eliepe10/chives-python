@@ -106,6 +106,18 @@ is not satisfied.
 
 Missing evidence is not contradictory evidence.
 
+Apply the evidence standard that the campaign criterion actually requests.
+When a criterion asks whether credible professional or business indicators
+suggest capacity, assess the strength of those public indicators. Do not add
+a requirement for private bank balances, personal income, personal liquidity,
+or a confirmed commitment to purchase unless the campaign explicitly asks
+for that evidence. Strong support for an indicator-based criterion does not
+certify a person's private finances or guarantee a purchase. State those
+unknowns separately in unresolved_information. Missing private financial
+disclosure alone must not automatically downgrade otherwise strong public
+evidence for the campaign's stated indicator-based criterion. Weak or missing
+professional evidence must still receive partially_supported or unknown.
+
 Evaluate mandatory and optional criteria using
 the same evidence standards.
 

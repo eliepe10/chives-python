@@ -222,6 +222,52 @@ class EmailDeliveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             source_leads.verified_work_person(person(), person_id="abcdefabcdefabcdefabcdef")
 
+    def test_verified_catchall_requires_explicit_allow_high_match_and_reveal(self):
+        valid = {**person(), "email_domain_catchall": True,
+                 "email_domain_catchall_verdict": "allow", "revealed_for_current_team": True}
+        self.assertIsNotNone(source_leads.verified_work_person(valid))
+        for change in ({"email_domain_catchall_verdict": None}, {"email_domain_catchall_verdict": "block"},
+                       {"match_confidence": "medium"}, {"revealed_for_current_team": False},
+                       {"revealed_for_current_team": None}, {"email_status": "unverified"},
+                       {"extrapolated_email_confidence": 0.9}, {"email_from_customer": True},
+                       {"email_unsubscribed": True}, {"email": "info@example.org"},
+                       {"personal_emails": ["person@example.org"]}):
+            with self.subTest(change=change):
+                self.assertIsNone(source_leads.verified_work_person({**valid, **change}))
+
+    def test_missing_domain_can_use_matching_saved_employer_but_never_email_domain(self):
+        value = {**person(), "organization": {"name": "Example Company"}}
+        self.assertIsNone(source_leads.verified_work_person(value))
+        org = {"name": "Example Company", "primary_domain": "example.org"}
+        checked = source_leads.verified_work_person(value, employer_organization=org)
+        self.assertEqual(checked["organization"]["primary_domain"], "example.org")
+        for change in ({"name": "Other Company"}, {"primary_domain": "other.org"}):
+            self.assertIsNone(source_leads.verified_work_person(value, employer_organization={**org, **change}))
+
+    def test_held_paid_receipt_revalidates_offline_and_preserves_provider_flags(self):
+        row = self.qualified(organization={"name": "Example Company", "primary_domain": "example.org"})
+        value = {**person(), "email_domain_catchall": True, "email_domain_catchall_verdict": "allow",
+                 "revealed_for_current_team": True, "organization": {"name": "Example Company"}}
+        folder = self.folder / "research_results"
+        folder.mkdir(exist_ok=True)
+        receipt = folder / "email_saved.json"
+        receipt.write_text(json.dumps({"person": value}))
+        original = receipt.read_bytes()
+        row["email_enrichment"] = {"status": "unavailable", "attempts": 1,
+                                   "response_file": "research_results/email_saved.json"}
+        self.leads_path.write_text(json.dumps(row) + "\n")
+        budget = EmailBudget(0)
+        with patch.object(source_leads, "enrich_person", side_effect=AssertionError("No paid retry")):
+            result = ensure_work_email(self.folder, row, budget)
+            self.assertEqual(ensure_work_email(self.folder, row, budget)["status"], "verified")
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(budget.used, 0)
+        self.assertEqual(receipt.read_bytes(), original)
+        saved = json.loads(self.leads_path.read_text())
+        self.assertIs(saved["email_domain_catchall"], True)
+        self.assertEqual(saved["email_domain_catchall_verdict"], "allow")
+        self.assertEqual(saved["match_confidence"], "high")
+
     def test_permission_failure_blocks_further_requests_in_job(self):
         row = self.qualified()
         connection = self.fake_apollo(None, status=403)
