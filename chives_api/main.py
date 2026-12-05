@@ -21,7 +21,7 @@ from .settings import Settings, campaign_path, response_path
 from .storage import Conflict, Store
 from .worker import Worker
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 
 class BodyLimit:
@@ -61,7 +61,7 @@ class ImportLeads(BaseModel):
 
 class JobRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["regulate", "research", "source", "score", "enrich", "full_cycle"]
+    action: Literal["regulate", "research", "source", "score", "enrich", "full_cycle", "enrich_backlog"]
     limit: StrictInt = Field(default=1, ge=1)
     target: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
     per_page: int = Field(default=5, ge=1, le=100)
@@ -167,7 +167,7 @@ def create_app(settings=None, *, start_worker=True):
         configured = {"openai": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
                       "apollo": bool(os.environ.get("APOLLO_API_KEY", "").strip())}
         return {"version": VERSION, "model": os.environ.get("OPENAI_MODEL", "gpt-6-luna"),
-                "providers_configured": configured, "full_cycle": True,
+                "providers_configured": configured, "full_cycle": True, "hosted_email_backlog": True,
                 "configuration_issues": [
                     {"provider": provider, "message": f"Set {key} in the Python project's .env or server environment and restart Python."}
                     for provider, key in (("openai", "OPENAI_API_KEY"), ("apollo", "APOLLO_API_KEY"))
@@ -233,19 +233,23 @@ def create_app(settings=None, *, start_worker=True):
     @app.post("/api/v1/campaigns/{name}/jobs", status_code=202, dependencies=[Depends(require_session)])
     def start_job(name: str, body: JobRequest, key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=128)]):
         path = folder(name)
+        if body.action == "enrich_backlog":
+            from .email_backlog import CAMPAIGN
+            if name != CAMPAIGN or body.model_fields_set - {"action", "confirm_live", "limit", "email_lookup_limit"}:
+                raise HTTPException(422, "Hosted email backlog accepts only Sean's campaign and email batch settings.")
         if body.action == "full_cycle":
             from .full_cycle import CAMPAIGN
             if name != CAMPAIGN or body.target is None or body.model_fields_set - {"action","confirm_live","target","segment","email_lookup_limit"}:
                 raise HTTPException(422, "Full Cycle accepts only Sean’s campaign and its cycle settings.")
             if not os.environ.get("APOLLO_API_KEY", "").strip():
                 raise HTTPException(422, "Apollo discovery key missing. No request sent.")
-        if body.action in {"research", "source", "enrich", "full_cycle"} and not body.confirm_live:
+        if body.action in {"research", "source", "enrich", "full_cycle", "enrich_backlog"} and not body.confirm_live:
             raise HTTPException(422, "Set confirm_live=true to request live provider calls.")
         if body.action == "research" and body.limit > 25:
             raise HTTPException(422, "Research batches support up to 25 model requests. Email-only jobs use their own adjustable size.")
-        if body.action in {"research", "enrich","full_cycle"}:
+        if body.action in {"research", "enrich", "full_cycle", "enrich_backlog"}:
             email_limit = body.email_lookup_limit if "email_lookup_limit" in body.model_fields_set else email_settings_for(name)["max_lookups_per_job"]
-            if body.action == "full_cycle" and email_limit == 0:
+            if body.action in {"full_cycle", "enrich_backlog"} and email_limit == 0:
                 raise HTTPException(422, "Email lookup is paused. No job was started.")
             if email_limit != 0 and not enrichment_key_present():
                 raise HTTPException(422, "An Apollo key with People Enrichment access is required for automatic work-email lookup. Add APOLLO_API_KEY or APOLLO_ENRICHMENT_API_KEY to the Python server. No provider request was sent.")
@@ -275,7 +279,7 @@ def create_app(settings=None, *, start_worker=True):
                 raise HTTPException(422, "response_file is required for saved-response scoring.")
             response_path(path, body.response_file)
         payload = body.model_dump()
-        if body.action in {"research", "enrich","full_cycle"}:
+        if body.action in {"research", "enrich", "full_cycle", "enrich_backlog"}:
             payload["email_lookup_limit"] = email_limit
         return enqueue(name, body.action, payload, key)
 

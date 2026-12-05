@@ -1,5 +1,32 @@
 # Development log
 
+## December 5, 2026 — Existing hosted email backlog (1.0.5)
+
+The older hosted email inventory was separate from the iMac campaign roster and
+could not use the iMac's configured enrichment key. Added `enrich_backlog` and
+paired-device capabilities for adjustable email-only batches over the original
+hosted records. Research and sourcing are never called; records are not imported
+into the local campaign file or assigned synthetic modern qualification scores.
+The existing saved email limit applies across the batch. No fixed five-attempt
+limit or research batch ceiling applies to the operator-selected batch size.
+
+The host owns eligibility, suppression, reservation and final verified-email
+assignment checks. Python retains a private intent before each provider call,
+archives the original response, and sends only the bounded verification fields
+needed by the host, including negative and nested verification flags. Keys stay
+on the iMac. Duplicate starts are idempotent. Duplicate provider identities reuse
+their receipt. Lost acknowledgements can be replayed; an interrupted attempt
+without a receipt is held rather than automatically paid again. Default hosted
+selection excludes previous attempts and unavailable records. Account errors
+pause the batch with saved partial progress.
+
+Validation: 71 repository tests passed offline, including 16 new backlog checks.
+Coverage includes the actual single-request Apollo code with simulated HTTP,
+no OpenAI/search calls, unchanged campaign file, adjustable batches and saved
+limits, explicit consent, provider errors, duplicate identities and lost ACKs.
+No production batch, paid lookup, research request or outreach was started for
+this implementation. Hosted deployment and runtime activation are tracked below.
+
 ## December 5, 2026 — Verified catch-all receipts (1.0.4)
 
 The authorized one-person live test exposed a blanket catch-all rejection. Apollo

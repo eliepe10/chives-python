@@ -64,7 +64,7 @@ class Worker:
             print(f'DEV: api_worker says: "Job {job["id"]} failed ({type(exc).__name__}). Existing results are preserved."')
             self.store.finish(job["id"], "failed", error=f"{type(exc).__name__}: job could not finish. Check server configuration and saved responses before retrying.")
         else:
-            if job["action"]=="full_cycle" and result.get("stage")=="paused":
+            if job["action"] in {"full_cycle", "enrich_backlog"} and result.get("stage")=="paused":
                 self.store.finish(job["id"], "paused", result=result, error=result["reason"])
                 return True
             holds = result.get("research_holds", []) if isinstance(result, dict) else []
@@ -85,6 +85,9 @@ class Worker:
         payload = job["payload"]
         path = folder / "leads.jsonl"
         action = job["action"]
+        if action == "enrich_backlog":
+            from .email_backlog import enrich_backlog
+            return enrich_backlog(self, job)
         if action == "full_cycle":
             from .full_cycle import full_cycle
             return full_cycle(self, job, folder)

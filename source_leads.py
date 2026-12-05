@@ -58,6 +58,15 @@ class ApolloEnrichmentError(RuntimeError):
 
 def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_path=None, employer_organization=None):
     """Return an Apollo person with a verified work email, or None. One request."""
+    if isinstance(person_id, str):
+        person_id = person_id.strip()
+    data = fetch_enrichment(person_id, name=name, organization_name=organization_name, receipt_path=receipt_path)
+    return verified_work_person(data["person"], person_id=person_id, name=name, organization_name=organization_name,
+                                employer_organization=employer_organization)
+
+
+def fetch_enrichment(person_id=None, *, name=None, organization_name=None, receipt_path=None):
+    """Archive one provider response; callers apply their saved qualification policy."""
     print('DEV: source_leads says: "Preparing enrichment for one candidate."')
     if person_id is not None:
         if not isinstance(person_id, str) or not person_id.strip():
@@ -85,6 +94,7 @@ def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_
         data = json.load(response)
         if receipt_path is not None:
             with Path(receipt_path).open("x", encoding="utf-8") as handle:
+                os.fchmod(handle.fileno(), 0o600)
                 json.dump(data, handle, ensure_ascii=False, allow_nan=False)
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -94,8 +104,7 @@ def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_
 
     if not isinstance(data, dict) or "person" not in data:
         raise ValueError("Unexpected Apollo enrichment response.")
-    return verified_work_person(data["person"], person_id=person_id, name=name, organization_name=organization_name,
-                                employer_organization=employer_organization)
+    return data
 
 
 def verified_work_person(person, *, person_id=None, name=None, organization_name=None, employer_organization=None):

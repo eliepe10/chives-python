@@ -1,5 +1,68 @@
 # Automatic work-email enrichment: frontend integration
 
+## Hosted inventory email-only batches (API 1.0.5)
+
+This is separate from `enrich`, which processes the local campaign roster.
+The existing hosted inventory uses `enrich_backlog` and retains its original
+research, qualification decisions, hosted IDs and assignment checks. No model
+research, People Search, local-roster import or outreach occurs in this action.
+Only unattempted, eligible, unsuppressed hosted records are selected by default;
+unavailable and ambiguous attempts are held rather than automatically retried.
+
+Require both `/api/v1/server` capability `hosted_email_backlog: true` and paired
+connector capability `connector_hosted_email_backlog: true`. Use the existing
+authenticated start command with campaign `Write_your_book_config` and job:
+
+```json
+{"action":"enrich_backlog","limit":100,"confirm_live":true}
+```
+
+`limit` is an adjustable positive whole-number batch size, independent of the
+25-request research limit. It is a maximum number of records, not a promise of
+verified addresses. The saved campaign email limit is snapshotted into the job;
+an optional `email_lookup_limit` overrides it. Zero pauses lookup and rejects a
+new backlog job. No OpenAI or discovery key is needed; the existing iMac People
+Enrichment key remains private. Creating a job still requires explicit operator
+confirmation of possible Apollo credit use.
+
+The paired device protocol uses POST `/api/python-device/email-{open,next,complete,status}`
+with `{campaign,job_id,...}`, using the stable Python job ID. `open` also sends
+`{limit,email_lookup_limit,confirm_live:true}`. `next` returns
+`{job_id,state,candidate}` where candidate is null or the original hosted record's
+`{id,name,company,apollo,linkedin,employerWebsite,expertiseSource,capacitySource,token}`.
+States are `open`, `completed`, `stopped`, or `paused`. Only one reservation per
+job is outstanding, and repeated `next` must return the same identity and token.
+The hosted reservation must be ineligible for the legacy worker's expired-lease
+retry. Default selection must exclude prior attempts, suppression and duplicates.
+
+`complete` sends `{campaign,job_id,id,token,outcome,person,reason}`. Outcomes are
+`verified`, `unavailable`, or `held`; `verified` proposes independent validation
+of the bounded provider person projection, rather than asserting eligibility.
+The host rechecks the original identity, evidence, exclusions, verified work email,
+duplicate proof and assignment gates, and can downgrade the outcome. Its reply
+is `{job_id,id,token,outcome,visible_to_sean}`. The complete acknowledgement is
+idempotent and must accept the same reserved token after a paused/stopped run,
+while still rechecking identity and suppression. A terminal run never grants
+another candidate. `open` and `status` return
+`{job_id,state,limit,email_lookup_limit,reserved,verified,unavailable,held,visible_to_sean}`,
+with `visible_to_sean` a nonnegative integer count for that batch.
+
+Python persists private intent before the lookup and the exact completion before
+acknowledgement. It replays a lost acknowledgement at most once per call; later
+batches first reconcile any older unacknowledged receipt. An intent without a
+receipt becomes held and never automatically causes a repeated paid request.
+Provider identity receipts are shared across duplicate hosted IDs. API progress
+reports `processed`, `verified`, `unavailable`, `held`, `lookups_attempted`,
+`recovered_receipts`, `visible_to_sean`, `limit`, `stage` and an optional `reason`.
+Account/provider errors stop further lookup and preserve partial results.
+
+Offline acceptance tests: dashboard/connector/API/worker routing, batches above
+25, adjustable saved limits, explicit confirmation, missing research credentials,
+unchanged local roster, provider opt-out and customer/inferred/catch-all flags,
+duplicate starts and identities, permission blocks, interrupted attempts and lost
+acknowledgements. Test hosts and provider responses are simulated; release checks
+must not start a paid production batch.
+
 ## Release contract
 
 Python API version `1.0.2` adds automatic email enrichment after qualification,

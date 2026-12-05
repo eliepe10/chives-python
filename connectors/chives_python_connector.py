@@ -31,7 +31,8 @@ def counted(v, a, b):
 
 
 def host(action, credential, data):
-    if action not in {"pair", "poll", "result","sean-begin","sean-page","sean-commit","sean-state","goal-open","goal-claim","goal-status"}:
+    if action not in {"pair", "poll", "result","sean-begin","sean-page","sean-commit","sean-state","goal-open","goal-claim","goal-status",
+                      "email-open", "email-next", "email-complete", "email-status"}:
         raise ValueError("Unknown device operation")
     conn = http.client.HTTPSConnection(SITE, 443, timeout=20)
     try:
@@ -85,6 +86,7 @@ def execute(cmd):
         status, data = local("GET", "/api/v1/" + op, headers=headers)
         if op == "server" and status == 200 and isinstance(data, dict):
             data["connector_full_cycle"] = True
+            data["connector_hosted_email_backlog"] = True
         return status, data
     if not matches(cmd.get("campaign"), r"[A-Za-z0-9 _-]{1,150}"):
         return 400, None
@@ -116,6 +118,11 @@ def execute(cmd):
              and ("email_lookup_limit" not in job or job["email_lookup_limit"] is None
                   or type(job["email_lookup_limit"]) is int and job["email_lookup_limit"] >= 0)) or
             (a == "enrich" and set(job) in (common | {"limit"}, common | {"limit", "email_lookup_limit"})
+             and job["confirm_live"] is True and type(job["limit"]) is int and job["limit"] >= 1
+             and ("email_lookup_limit" not in job or job["email_lookup_limit"] is None
+                  or type(job["email_lookup_limit"]) is int and job["email_lookup_limit"] >= 0)) or
+            (a == "enrich_backlog" and cmd["campaign"] == "Write_your_book_config"
+             and set(job) in (common | {"limit"}, common | {"limit", "email_lookup_limit"})
              and job["confirm_live"] is True and type(job["limit"]) is int and job["limit"] >= 1
              and ("email_lookup_limit" not in job or job["email_lookup_limit"] is None
                   or type(job["email_lookup_limit"]) is int and job["email_lookup_limit"] >= 0)) or

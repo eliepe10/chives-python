@@ -74,7 +74,7 @@ environment. `APOLLO_API_KEY` enables sourcing; `OPENAI_API_KEY` enables researc
 Research-qualified leads automatically receive an Apollo work-email lookup.
 `APOLLO_ENRICHMENT_API_KEY` can hold a separate key; when blank, enrichment uses
 `APOLLO_API_KEY`. That key needs People Enrichment (`api/v1/people/match`)
-permission as well as search access. After changing credentials, restart the
+permission. The sourcing key is separate. After changing credentials, restart the
 API. The status endpoint reports key presence, not provider validation.
 
 There is no fixed five-attempt enrichment default. Each campaign's saved email
@@ -91,8 +91,19 @@ request. Email-only batch size is adjustable and has no research-only 25-record
 ceiling. The qualification rules remain unchanged. Records needing review or
 disqualified records use no enrichment credits.
 
+API 1.0.5 also supports `enrich_backlog` for the existing hosted Write Your Book
+inventory. This email-only action reserves original eligible hosted records,
+uses the iMac's existing enrichment key, and returns verification to the same
+records for the normal Sean assignment checks. It never imports them into the
+local campaign roster, searches for new leads, or repeats model research. The
+operator selects a positive batch size; the saved whole-job email limit still
+applies. Default selection excludes previous attempts, unavailable records,
+verified addresses and suppressed records. Private intent and provider receipts
+are stored under `.chives/hosted_email_receipts/`. An interrupted attempt is held;
+an unacknowledged saved result can be replayed without another paid lookup.
+
 Every lookup validates the returned person, employer, and verified individual
-work mailbox. Shared, personal, catch-all, customer-supplied, unsubscribed,
+work mailbox. Shared, personal, uncertain catch-all, customer-supplied, unsubscribed,
 unverified, and identity-mismatched addresses are held back. Phone, personal-email,
 and waterfall options are explicitly disabled. The attempt is saved before the
 request and the response is archived privately. Completed, unavailable, timed-out,
