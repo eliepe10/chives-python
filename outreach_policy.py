@@ -238,6 +238,16 @@ def strengthen_claim(folder, row):
         save_leads(claims_path(folder), claims)
 
 
+def candidate_rank(row):
+    return (
+        not not_suppressed(row),
+        row.get("qualification_status") != "qualified",
+        row.get("outreach_priority") != "prioritize",
+        -float(row.get("qualification_score") or 0),
+        identity(row)["id"],
+    )
+
+
 def assign_contacts(folder, rows):
     """Retain every record; join company aliases and select a stable primary."""
     claims = read_claims(folder)
@@ -258,12 +268,15 @@ def assign_contacts(folder, rows):
         ambiguous = not aliases or len(known) > 1 or len(orgs) > 1 or len(domains) > 1
         previous = [r for r in group if r.get("campaign_contact_role") == "primary"]
         paid = [r for r in group if (r.get("email_enrichment") or {}).get("attempts", 0)]
-        candidates = sorted(group, key=lambda r: (
-            not not_suppressed(r), r.get("qualification_status") != "qualified",
-            r.get("outreach_priority") != "prioritize", identity(r)["id"]))
-        winner = (previous[0] if len(previous) == 1 and (previous[0] in paid or previous[0].get("outreach_priority") == "prioritize")
-                  else sorted(paid, key=lambda r: identity(r)["id"])[0] if paid else candidates[0])
-        primary = known[0]["record_id"] if len(known) == 1 else identity(winner)["id"]
+        # Only a durable claim or a prior lookup locks the company to a contact.
+        if len(known) == 1:
+            primary = known[0]["record_id"]
+        elif paid:
+            winner = (previous[0] if len(previous) == 1 and previous[0] in paid
+                      else min(paid, key=lambda r: identity(r)["id"]))
+            primary = identity(winner)["id"]
+        else:
+            primary = identity(min(group, key=candidate_rank))["id"]
         key = known[0]["company_key"] if len(known) == 1 else Path(folder).name + ":" + digest(sorted(aliases))
         alternate_ids = sorted(identity(r)["id"] for r in group if identity(r)["id"] != primary)
         for row in group:

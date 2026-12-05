@@ -157,6 +157,43 @@ class OutreachTests(unittest.TestCase):
                 self.assertEqual(ensure_work_email(self.folder, row, budget)["status"], "outreach_review")
             self.assertEqual(budget.used, 0); lookup.assert_not_called()
 
+    def test_late_stronger_candidate_replaces_only_provisional_primary(self):
+        self.campaign()
+        first, late = self.seed([{}, {}])
+        first["qualification_score"] = 75
+        late["qualification_score"] = 95
+        refresh(self.folder, [first])
+        self.assertEqual(first["campaign_contact_role"], "primary")
+        for rows in ([first, late], [late, first]):
+            refresh(self.folder, rows)
+            self.assertEqual(late["campaign_contact_role"], "primary")
+            self.assertEqual(first["campaign_contact_role"], "alternate")
+            self.assertEqual(first["campaign_primary_contact_id"], late["id"])
+            self.assertEqual(late["campaign_alternate_contact_ids"], [first["id"]])
+            for row in rows:
+                self.assertEqual(row["outreach_assessment_sha256"], assessment_hash(row))
+
+    def test_late_stronger_candidate_respects_paid_attempt_without_claim(self):
+        self.campaign()
+        first, late = self.seed([{}, {}])
+        first.update(qualification_score=75, email_enrichment={"attempts": 1})
+        late["qualification_score"] = 95
+        refresh(self.folder, [late, first])
+        self.assertEqual(first["campaign_contact_role"], "primary")
+        self.assertEqual(late["campaign_contact_role"], "alternate")
+
+    def test_late_stronger_candidate_respects_claim_before_paid_attempt(self):
+        self.campaign()
+        first, late = self.seed([{}, {}])
+        first["qualification_score"] = 75
+        late["qualification_score"] = 95
+        refresh(self.folder, [first])
+        with email_lock(self.folder):
+            authorize(self.folder, first, owner="local:" + first["id"])
+        refresh(self.folder, [late, first])
+        self.assertEqual(first["campaign_contact_role"], "primary")
+        self.assertEqual(late["campaign_contact_role"], "alternate")
+
     def test_primary_is_stable_and_other_people_are_retained_as_alternates(self):
         self.campaign(); rows = self.seed([{"name": "First Expert"}, {"name": "Second Expert"}])
         self.assertEqual(len(rows), 2)
