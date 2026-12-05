@@ -1,5 +1,47 @@
 # Development log
 
+## December 5, 2026 — Outreach policy deployment
+
+The owner authorized backend and frontend deployment while preserving Sean's
+existing cards and starting no paid jobs. The active project was fast-forwarded
+from `0ee964e` to the tested `8ce5e8d` source (code revision `1267cfa`). The prior
+API stopped with zero queued/running jobs. After the owner entered the existing
+password locally, `/health` confirmed version `1.1.0`; the queue remained empty.
+All **102 repository tests passed offline** again from the active project.
+
+The 49-record campaign lead file retained SHA256
+`ff99fb4b635366534e7621ad3035f9456b09625a6810ac618d4bd3ec9bfc52b4`.
+Sean's campaign policy descriptor retained SHA256
+`3b20bf16556da42b17e9c0f7b34ec281532bb0aa7451883a23b07beb63fa13dc`.
+The reviewed connector was installed with SHA256
+`367870752d6ac652563abad07a93fab10fbee16f1f12921595bb2f243b89c749`,
+preserving the existing pairing and launch configuration. The previous connector
+and a private rollout checkpoint are retained under `.chives/deployment-backups`.
+Hostinger `1.4.23-r2` (hosted commit `59e8b9d`) is deployed. Hosted verification
+passed 20 offline suites including compatibility with the prior production
+database layout. A first startup preflight stopped before writable-store access
+because it expected a suppression table absent from the old schema; the corrected
+preflight was tested against that schema before successful activation. Sean's
+existing cards remained **95 → 95** and total prospects **655 → 655**, with card,
+visibility and access fingerprints identical.
+
+The existing LaunchAgent restarted the reviewed connector, retaining its pairing.
+Direct checks confirmed local `/health` version `1.1.0`, hosted `/health` release
+`1.4.23`, the exact connector checksum above and `campaign_outreach: true`.
+Hosted `paid_jobs` and `snapshot_commits` remain false; automatic assignment is
+also paused. No research, sourcing, email lookup, assessment backfill or delivery
+job was started during this rollout. The existing paused local job was not
+resumed; all local job status counts and the campaign lead fingerprint remained
+unchanged. Live heartbeat verification at 2:44:32 p.m. Denver confirmed the
+paired iMac connected and healthy, with the exact campaign policy descriptor.
+The hosted queue's last read showed zero running work and zero outstanding
+reservations; 14 pending email records and three dormant research retries were
+left paused. The four hosted fingerprint sets matched at startup, 95 seconds
+before the heartbeat. This release does not recompute those fingerprints after
+startup, so a separate post-heartbeat fingerprint measurement was not available.
+The operator session had expired, preventing an independent authenticated Python
+capability read through the console; no password or credential was reset.
+
 ## December 5, 2026 — Campaign outreach policy (staged 1.1.0)
 
 Implemented on the isolated `sean-outreach-priority` branch. Nothing from this

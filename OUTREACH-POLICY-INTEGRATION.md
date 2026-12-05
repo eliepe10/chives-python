@@ -1,9 +1,12 @@
-# Campaign outreach policy — staged integration contract
+# Campaign outreach policy — integration contract
 
-This change is staged on `sean-outreach-priority`, not deployed. Do not install
-the connector, migrate production records, reclassify existing cards, or enable
-a hosted gate until a separately authorized deployment. The running iMac and
-Sean's existing cards were not changed while developing or testing this branch.
+The owner authorized deployment on December 5, 2026. Python `1.1.0` and hosted
+`1.4.23-r2` are deployed with the reviewed connector installed. Rollout leaves
+paid jobs, automatic assignments and snapshot commits paused. Existing cards
+were preserved; no assessment migration, research or email lookup was run.
+The hosted `/health` response reports `campaign_outreach: true`,
+`paid_jobs: false` and `snapshot_commits: false`. This deployment does not
+authorize enabling paid work or changing existing cards.
 
 ## Configuration and scoring
 
