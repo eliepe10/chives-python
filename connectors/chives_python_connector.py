@@ -31,7 +31,7 @@ def counted(v, a, b):
 
 
 def host(action, credential, data):
-    if action not in {"pair", "poll", "result","sean-begin","sean-page","sean-commit","sean-state"}:
+    if action not in {"pair", "poll", "result","sean-begin","sean-page","sean-commit","sean-state","goal-open","goal-claim","goal-status"}:
         raise ValueError("Unknown device operation")
     conn = http.client.HTTPSConnection(SITE, 443, timeout=20)
     try:
@@ -82,7 +82,10 @@ def execute(cmd):
     if op in {"server", "campaigns", "logout"} and shape("token"):
         if op == "logout":
             return local("POST", "/api/v1/auth/logout", headers=headers)
-        return local("GET", "/api/v1/" + op, headers=headers)
+        status, data = local("GET", "/api/v1/" + op, headers=headers)
+        if op == "server" and status == 200 and isinstance(data, dict):
+            data["connector_full_cycle"] = True
+        return status, data
     if not matches(cmd.get("campaign"), r"[A-Za-z0-9 _-]{1,150}"):
         return 400, None
     base = "/api/v1/campaigns/" + quote(cmd["campaign"], safe="") + "/"
@@ -114,6 +117,12 @@ def execute(cmd):
                   or type(job["email_lookup_limit"]) is int and job["email_lookup_limit"] >= 0)) or
             (a == "enrich" and set(job) in (common | {"limit"}, common | {"limit", "email_lookup_limit"})
              and job["confirm_live"] is True and type(job["limit"]) is int and job["limit"] >= 1
+             and ("email_lookup_limit" not in job or job["email_lookup_limit"] is None
+                  or type(job["email_lookup_limit"]) is int and job["email_lookup_limit"] >= 0)) or
+            (a == "full_cycle" and cmd["campaign"] == "Write_your_book_config"
+             and set(job) >= common | {"target"} and set(job) <= common | {"target","segment","email_lookup_limit"}
+             and job["confirm_live"] is True and matches(job["target"], r"[1-9][0-9]*")
+             and ("segment" not in job or matches(job["segment"], r"[A-Za-z0-9 _-]{1,150}"))
              and ("email_lookup_limit" not in job or job["email_lookup_limit"] is None
                   or type(job["email_lookup_limit"]) is int and job["email_lookup_limit"] >= 0)) or
             (a == "source" and set(job) in (common | {"per_page"}, common | {"per_page", "segment"}) and job["confirm_live"] is True
@@ -199,13 +208,13 @@ def sync_once(key, path, send=None):
             if len(encoded)>512000 or total_bytes>32*1024*1024 or len(rows)>=25000: raise OverflowError()
             rows.append(row)
             digest.update(encoded)
-    if before!=stamp(): return
+    if before!=stamp(): raise OSError("Roster changed; retry sync before confirming deliveries")
     def request(op, data):
         code, res=send("sean-"+op,key,data)
         if code!=200: raise OSError("Snapshot declined")
         return res
     start=request("begin",{"campaign":CAMPAIGN,"digest":digest.hexdigest(),"total":len(rows)})
-    if start.get("current"): return
+    if start.get("current"): return True
     transfer=start["id"]
     i=0
     while i<len(rows):
@@ -217,7 +226,9 @@ def sync_once(key, path, send=None):
             group.append(row)
         if request("page",{"id":transfer,"offset":i,"lines":group}).get("next")!=i+len(group): raise ValueError("Invalid page receipt")
         i+=len(group)
-    if before==stamp(): request("commit",{"id":transfer})
+    if before!=stamp(): raise OSError("Roster changed; sync not complete")
+    request("commit",{"id":transfer})
+    return True
 
 def sync_loop(credential):
     while True:
