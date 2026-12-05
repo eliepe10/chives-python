@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -41,6 +42,7 @@ class SegmentTests(unittest.TestCase):
         self.path.write_text('{"id":"existing","qualification_status":"qualified"}\n')
         self.original = self.path.read_bytes()
         for item in (
+            patch.dict(os.environ, {"APOLLO_API_KEY": "offline-placeholder"}),
             patch.object(campaigns, "PROJECT_DIR", self.root),
             patch.object(source_leads, "search_apollo", side_effect=AssertionError("Unexpected Apollo search")),
             patch.object(source_leads, "HTTPSConnection", side_effect=AssertionError("Unexpected connection")),

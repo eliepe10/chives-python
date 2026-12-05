@@ -5,6 +5,7 @@ import threading
 from campaigns import load_filters
 from lead_regulator import load_leads, regulate_leads
 from qualification import score_saved_response
+from research_contract import ResearchResultError
 import source_leads
 import threshold_qual
 from .settings import campaign_path, response_path
@@ -41,6 +42,15 @@ class Worker:
             result = self.execute(job)
         except InterruptedError:
             self.store.finish(job["id"], "interrupted", error="Worker stopped between leads. Saved results remain available; no automatic retry.")
+        except ResearchResultError as exc:
+            # This is our validation message, never a raw provider exception.
+            import os
+            message = str(exc)
+            for key, value in os.environ.items():
+                if len(value) >= 4 and any(word in key.upper() for word in ("KEY", "TOKEN", "PASSWORD", "SECRET")):
+                    message = message.replace(value, "[redacted]")
+            self.store.finish(job["id"], "failed", error=message[:1500])
+            print(f'DEV: api_worker says: "Job {job["id"]} needs saved-response review. No research retry started."')
         except Exception as exc:
             # Provider exceptions can contain credentials or raw request data.
             # Report the class, not its potentially sensitive message.

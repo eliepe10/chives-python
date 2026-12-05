@@ -14,11 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from campaigns import discover_campaigns, load_filter_segments, load_filters, select_filters
 from lead_regulator import load_leads
+from qualification import load_scoring_rules
+from threshold_qual import select_research_leads
 from .settings import Settings, campaign_path, response_path
 from .storage import Conflict, Store
 from .worker import Worker
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 
 class BodyLimit:
@@ -147,8 +149,16 @@ def create_app(settings=None, *, start_worker=True):
 
     @app.get("/api/v1/server", dependencies=[Depends(require_session)])
     def server_info():
+        configured = {"openai": bool(os.environ.get("OPENAI_API_KEY", "").strip()),
+                      "apollo": bool(os.environ.get("APOLLO_API_KEY", "").strip())}
         return {"version": VERSION, "model": os.environ.get("OPENAI_MODEL", "gpt-6-luna"),
-                "providers_configured": {"openai": bool(os.environ.get("OPENAI_API_KEY")), "apollo": bool(os.environ.get("APOLLO_API_KEY"))}}
+                "providers_configured": configured,
+                "configuration_issues": [
+                    {"provider": provider, "message": f"Set {key} in the Python project's .env or server environment and restart Python."}
+                    for provider, key in (("openai", "OPENAI_API_KEY"), ("apollo", "APOLLO_API_KEY"))
+                    if not configured[provider]
+                ],
+                "research_output_contract": "chives_research_v1"}
 
     @app.get("/api/v1/campaigns", dependencies=[Depends(require_session)])
     def campaigns():
@@ -190,6 +200,19 @@ def create_app(settings=None, *, start_worker=True):
         path = folder(name)
         if body.action in {"research", "source"} and not body.confirm_live:
             raise HTTPException(422, "Set confirm_live=true to request live provider calls.")
+        if body.action in {"research", "source"}:
+            key = "OPENAI_API_KEY" if body.action == "research" else "APOLLO_API_KEY"
+            if not os.environ.get(key, "").strip():
+                raise HTTPException(422, f"{key} is missing on the Python server. Add it to the project's .env or server environment, then restart Python. No provider request was sent.")
+        if body.action == "research":
+            try:
+                load_scoring_rules(path)
+                instructions = (settings.project_dir / "universal_research_instructions.md").read_text(encoding="utf-8")
+                if not instructions.strip():
+                    raise ValueError("Universal research instructions are empty.")
+                select_research_leads(load_leads(path / "leads.jsonl"), body.limit, body.lead_id)
+            except (ValueError, OSError) as exc:
+                raise HTTPException(422, "Research configuration or lead selection is invalid. Check campaign rules, shared instructions, and the selected lead before starting a paid job.") from exc
         if body.action == "source":
             try:
                 load_filters(path, body.segment)

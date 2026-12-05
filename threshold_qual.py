@@ -10,6 +10,7 @@ from campaigns import (
 )
 from lead_regulator import prepare_leads, regulate_leads
 from qualification import load_scoring_rules, score_saved_response
+from research_contract import ResearchResultError, research_schema
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -20,7 +21,7 @@ def init_config(campaign=None):
     from dotenv import load_dotenv
 
     print('DEV: threshold_qual says: "Building the research configuration."')
-    load_dotenv()
+    load_dotenv(BASE_DIR / ".env")
     campaign_dir = resolve_campaign(campaign, base_dir=BASE_DIR)
 
     rules_path = qualification_logic_path(campaign_dir)
@@ -73,16 +74,22 @@ def load_leads(path=None, *, campaign=None):
 
 
 def send_prompt(
-    client, model, prompt, tools, *, instructions="You are a research assistant."
+    client, model, prompt, tools, *, instructions="You are a research assistant.",
+    output_schema=None,
 ):
     """Send one live Responses API request and return the full response."""
     print(f'DEV: threshold_qual says: "Sending a research request to model {model} with {len(tools)} tool(s)."')
+    options = {}
+    if output_schema is not None:
+        options["text"] = {"format": {"type": "json_schema", "name": "chives_research",
+                                      "strict": True, "schema": output_schema}}
     response = client.responses.create(
         model=model,
         instructions=instructions,
         input=prompt,
         tools=tools,
         tool_choice="required",
+        **options,
     )
     print('DEV: threshold_qual says: "Model response received. The research pigeon has landed!"')
     return response
@@ -118,6 +125,7 @@ def research_lead(lead, config):
         prompt=prompt,
         tools=config["tools"],
         instructions=config["universal_research_instructions"],
+        output_schema=research_schema(rules["criteria"]),
     )
     print('DEV: threshold_qual says: "Research request complete for this lead."')
     save_and_score_research(response, lead, {**config, "campaign_dir": campaign_dir}, rules=rules)
@@ -141,9 +149,12 @@ def save_and_score_research(response, lead, config, *, rules):
     lead_id = lead.get("id")
     if lead_id is None or lead_id == "":
         lead_id = lead.get("apollo_id")
-    decision = score_saved_response(
-        campaign_dir, current_leads, response_path, lead_id=lead_id, rules=rules,
-    )
+    try:
+        decision = score_saved_response(
+            campaign_dir, current_leads, response_path, lead_id=lead_id, rules=rules,
+        )
+    except ValueError as exc:
+        raise ResearchResultError(str(exc), str(response_path.relative_to(campaign_dir))) from exc
     print(f'DEV: threshold_qual says: "Research, scoring and saving complete: {decision["qualification_status"]}."')
     return decision
 

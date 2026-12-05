@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 from http.client import HTTPSConnection, HTTPException
 from urllib.parse import urlencode
 
@@ -174,6 +175,8 @@ def main():
         return
 
     load_existing_leads(output_path)
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent / ".env")
     print('DEV: source_leads says: "Live mode selected. Sending one Apollo search."')
     people = search_apollo(filters, per_page=args.per_page)
     print('DEV: source_leads says: "Handing the incoming batch to the lead regulator."')
