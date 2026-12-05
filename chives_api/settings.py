@@ -32,8 +32,8 @@ class Settings:
         )
 
     def validate(self):
-        if len(self.admin_password) < 16:
-            raise RuntimeError("Set CHIVES_ADMIN_PASSWORD to a unique password of at least 16 characters.")
+        if not self.admin_password.strip():
+            raise RuntimeError("Set CHIVES_ADMIN_PASSWORD to a nonblank password.")
         for origin in self.allowed_origins:
             parsed = urlsplit(origin)
             if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
