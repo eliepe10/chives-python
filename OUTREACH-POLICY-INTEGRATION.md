@@ -22,6 +22,12 @@ own decision from the evidence. Old or malformed assessments become `review`
 without changing numerical qualification or automatically purchasing research.
 The earlier ten-person comparison is a read-only analytical report, not an
 automatic migration of old research into approved new-format evidence.
+After a name/company-only lookup first learns an Apollo ID, the same claim gains
+the verified person/organization aliases and the saved assessment hash is rebound
+to the strengthened identity before sync. This must not create a second spending
+authorization. The staged host must accept a null initial Apollo ID only with
+verified full research identity and must validate any later same-owner/attempt
+strengthening against the original receipt and existing work-email checks.
 
 ## Research and saved-record fields
 
@@ -206,3 +212,39 @@ primary/alternate retention, persistent cross-path claims, central outages,
 direct helper bypass, Full Cycle, hosted backlog, CLI and API email paths,
 structured output, compact transfer, descriptor/hash agreement and read-only
 score preview. No production configuration, cards or provider jobs are used.
+
+## Explicit cached assessments for legacy hosted records
+
+New Python-managed assessments use normal compact roster sync. For an original
+hosted record that never existed in `leads.jsonl`, `outreach_transfer.py` provides
+an explicit `prepare_cached_assessments` (read-only) and `transfer_cached_assessments`
+helper. Nothing invokes transfer automatically. It never calls research,
+enrichment, scoring or assignment and never writes the roster. Missing matched
+cached evidence remains review/blocked; no receipt is fabricated or purchased.
+
+Bindings must supply original `hosted_id`, optional `apollo_id`, full `name`,
+`company`, canonical `qualification_status: qualified`, original `expertiseSource`
+and `capacitySource`, and `research_source` pointing inside the campaign's existing
+`research_results` archive. Both evidence URLs and verified full identity must
+match the saved receipt. The host independently checks its original qualification
+and evidence; the binding cannot change them. All company contacts in the review
+batch are selected together before pagination, with final global conflicts still
+controlled by the host. No hosted research export is assumed to exist.
+
+The paired `sean-priorities` endpoint receives `{campaign,policy,rows}`. Each row
+contains original `hosted_id` (used as `id` when hashing), `apollo_id`, name,
+company, expertise/capacity URLs, the complete assessment/provenance/contact
+fields, and `expected_outreach_assessment_sha256`. The latter is revision metadata,
+excluded from the assessment hash: null means create-only; an update requires
+the current canonical hash. An identical current incoming hash may replay
+idempotently. A different incoming assessment may replace only when the expected
+hash matches the current one; otherwise the entire page is rejected with 409.
+Validate identity, evidence and revisions before any assessment writes.
+
+Pages are bounded to 100 rows and 512 KiB. The host acknowledges HTTP 200 with
+`{status:200,received:<exact page count>,eligible:<count>,revision_checked:true}`.
+An older handler without the revision acknowledgement is rejected. Python checks
+policy and source-receipt fingerprints again before every page; it never silently
+replays a superseded page. Original research paths are not transmitted. This
+operation stores assessments only; scores, email proofs, prospect bodies and
+existing client cards must stay unchanged.

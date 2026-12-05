@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from lead_regulator import load_leads, save_leads
 import source_leads
-from outreach_policy import email_lock, load_policy, refresh, eligible, authorize, OutreachBlocked
+from outreach_policy import email_lock, load_policy, refresh, eligible, authorize, strengthen_claim, OutreachBlocked
 
 
 class EmailDeliveryBlocked(RuntimeError):
@@ -135,6 +135,9 @@ def _ensure_work_email(campaign_dir, lead, budget):
                   "extrapolated_email_confidence", "revealed_for_current_team", "personal_emails"):
             if field in person:
                 row[field] = person[field]
+        if policy:
+            strengthen_claim(campaign_dir, row)
+            refresh(campaign_dir, records, policy)
         return store("verified", "Apollo returned a matching verified individual work email.", attempts=attempts, receipt=receipt)
 
     if checked is not None:

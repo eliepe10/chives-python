@@ -32,7 +32,7 @@ def counted(v, a, b):
 
 def host(action, credential, data):
     if action not in {"pair", "poll", "result","sean-begin","sean-page","sean-commit","sean-state","goal-open","goal-claim","goal-status",
-                      "email-open", "email-next", "email-complete", "email-status", "outreach-claim"}:
+                      "email-open", "email-next", "email-complete", "email-status", "outreach-claim", "sean-priorities"}:
         raise ValueError("Unknown device operation")
     conn = http.client.HTTPSConnection(SITE, 443, timeout=20)
     try:

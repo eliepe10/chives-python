@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -365,6 +366,28 @@ class OutreachTests(unittest.TestCase):
                 source_leads.fetch_enrichment(row['id'],name=row['name'],organization_name=row['company'],authorization=approval)
         connection.assert_not_called()
 
+    def test_name_match_enrichment_rebinds_proof_when_apollo_id_is_first_learned(self):
+        self.campaign(); row, = self.seed([{}])
+        row['id']='original-local-uuid'
+        save_leads(self.leads_path,[row]);refresh(self.folder,[row]);save_leads(self.leads_path,[row])
+        data={'person':{'id':'f'*24,'name':row['name'],'email':'person@example.org','email_status':'verified',
+                        'organization':{'id':'company-identifier','name':row['company'],'primary_domain':'example.org'}}}
+        response=io.BytesIO(json.dumps(data).encode());response.status=200
+        connection=Mock();connection.getresponse.return_value=response
+        with patch.object(source_leads,'HTTPSConnection',return_value=connection):
+            result=ensure_work_email(self.folder,row,EmailBudget())
+            reused=ensure_work_email(self.folder,row,EmailBudget(0))
+        self.assertEqual(result['status'],'verified')
+        self.assertEqual(reused['status'],'verified')
+        saved,=load_leads(self.leads_path)
+        self.assertEqual(saved['id'],'original-local-uuid')
+        self.assertEqual(saved['apollo_id'],'f'*24)
+        self.assertEqual(saved['outreach_assessment_sha256'],assessment_hash(saved))
+        claims=json.loads((self.folder/'research_results/outreach_company_claims.json').read_text())
+        self.assertIn('apollo:'+'f'*24,claims[0]['person_aliases'])
+        self.assertIn('org:company-identifier',claims[0]['company_aliases'])
+        connection.request.assert_called_once()
+
     def test_connector_begin_carries_the_exact_campaign_policy_descriptor(self):
         self.campaign(); self.seed([{}])
         descriptor=connector.outreach_descriptor(self.folder)
@@ -381,6 +404,60 @@ class OutreachTests(unittest.TestCase):
         line=json.loads(sent[1][1]['lines'][0])
         self.assertEqual(line['outreach_policy_sha256'],descriptor['sha256'])
         self.assertEqual(line['outreach_assessment_sha256'],assessment_hash(load_leads(self.leads_path)[0]))
+
+    def bindings(self, row, **changes):
+        return {'hosted_id':'original-hosted-record','apollo_id':row['id'],'name':row['name'],'company':row['company'],
+                'qualification_status':'qualified','research_source':row['qualification']['research_source'],
+                'expertiseSource':'https://example.org/about','capacitySource':'https://example.org/about',**changes}
+
+    def test_explicit_cached_transfer_preserves_host_identity_and_never_writes_roster(self):
+        from outreach_transfer import transfer_cached_assessments
+        self.campaign();row,=self.seed([{}]);original=self.leads_path.read_bytes()
+        pages=[]
+        def send(body):
+            pages.append(deepcopy(body))
+            return 200,dict(status=200,received=len(body['rows']),eligible=1,revision_checked=True)
+        with patch.object(source_leads,'fetch_enrichment') as provider,patch.object(threshold_qual,'send_prompt') as model:
+            result=transfer_cached_assessments(self.folder,[self.bindings(row)],send=send)
+        self.assertEqual(result,dict(received=1,eligible=1,pages=1))
+        transferred=pages[0]['rows'][0]
+        self.assertEqual(transferred['hosted_id'],'original-hosted-record')
+        self.assertNotIn('research_source',transferred)
+        self.assertIsNone(transferred['expected_outreach_assessment_sha256'])
+        canonical={**transferred,'id':transferred['hosted_id']}
+        self.assertEqual(transferred['outreach_assessment_sha256'],assessment_hash(canonical))
+        self.assertEqual(self.leads_path.read_bytes(),original)
+        provider.assert_not_called();model.assert_not_called()
+
+    def test_cached_transfer_is_bounded_and_requires_matched_receipts_and_revision_ack(self):
+        from outreach_transfer import transfer_cached_assessments
+        self.campaign();row,=self.seed([{}]);sent=[]
+        def send(body):
+            sent.append(body)
+            self.assertLessEqual(len(body['rows']),100)
+            self.assertLessEqual(len(json.dumps(body,ensure_ascii=False).encode()),512*1024)
+            return 200,dict(status=200,received=len(body['rows']),eligible=0,revision_checked=True)
+        result=transfer_cached_assessments(self.folder,[self.bindings(row,hosted_id=f'host-{n}') for n in range(101)],send=send)
+        self.assertEqual(result['pages'],2);self.assertEqual(result['received'],101)
+        for changes in ({'name':'Another Person'}, {'expertiseSource':'https://example.org/not-recorded'},
+                        {'research_source':str(self.root/'outside.json')}, {'expected_outreach_assessment_sha256':'invalid'}):
+            with self.subTest(changes=changes),self.assertRaises(ValueError):
+                transfer_cached_assessments(self.folder,[self.bindings(row,**changes)],send=Mock(side_effect=AssertionError('No transfer')))
+        with self.assertRaises(ValueError):
+            transfer_cached_assessments(self.folder,[self.bindings(row)]*2,send=send)
+        with self.assertRaises(ValueError):
+            transfer_cached_assessments(self.folder,[self.bindings(row)],send=lambda b:(200,dict(status=200,received=1,eligible=1)))
+        with self.assertRaises(ValueError):
+            transfer_cached_assessments(self.folder,[self.bindings(row)],send=lambda b:(409,dict(detail='Superseded assessment')))
+
+    def test_conflicting_saved_qualification_cannot_be_overridden_by_top_level_flag(self):
+        self.campaign();row,=self.seed([{}]);row['qualification']['qualification_status']='needs_review'
+        save_leads(self.leads_path,[row]);budget=EmailBudget()
+        with patch.object(source_leads,'fetch_enrichment') as fetch:
+            result=ensure_work_email(self.folder,row,budget)
+        self.assertEqual(result['status'],'outreach_review');self.assertEqual(budget.used,0)
+        self.assertEqual(load_leads(self.leads_path)[0]['qualification']['qualification_status'],'needs_review')
+        fetch.assert_not_called()
 
 
 if __name__ == "__main__":

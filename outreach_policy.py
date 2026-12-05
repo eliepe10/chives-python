@@ -223,6 +223,21 @@ def read_claims(folder):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
+def strengthen_claim(folder, row):
+    """Keep newly verified provider aliases on the existing primary claim."""
+    from lead_regulator import save_leads
+    claims = read_claims(folder)
+    changed = False
+    for claim in claims:
+        if claim["record_id"] == identity(row)["id"]:
+            companies = sorted(set(claim["company_aliases"]) | company_aliases(row))
+            people = sorted(set(claim["person_aliases"]) | person_aliases(row))
+            changed |= companies != claim["company_aliases"] or people != claim["person_aliases"]
+            claim.update(company_aliases=companies, person_aliases=people)
+    if changed:
+        save_leads(claims_path(folder), claims)
+
+
 def assign_contacts(folder, rows):
     """Retain every record; join company aliases and select a stable primary."""
     claims = read_claims(folder)
@@ -298,6 +313,7 @@ def not_suppressed(row):
 
 def eligible(row, policy):
     return (row.get("qualification_status") == "qualified"
+            and ("qualification" not in row or (row.get("qualification") or {}).get("qualification_status") == "qualified")
             and not_suppressed(row)
             and row.get("outreach_priority") == policy["paid_email_priority"]
             and row.get("campaign_contact_role") == "primary"

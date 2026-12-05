@@ -41,6 +41,17 @@ The host must reconcile a complete policy-bearing roster before enabling new
 legacy/backlog spending. These are staged protocol changes, not a production
 migration. **98 repository tests pass offline** with actual sockets prohibited.
 
+The staged frontend passed 17 offline host suites against `2b65583`, covering
+priority/primary exclusions, forged or stale proof, cross-path duplicate spend,
+attempt/reservation validation, historical failures and preservation of existing
+cards and scores. Follow-up integration adds an explicit bounded cached-assessment
+transfer for original hosted IDs, with expected-revision acknowledgement to block
+superseded pages. It does not export/research missing inventory or run automatically.
+Name/company-only provider matches now strengthen the existing company aliases
+and rebind the assessment hash when Apollo first returns an ID. Saved verified
+email reuse still makes no repeated request. **102 local repository tests pass
+offline**; matching final host compatibility is checked before reporting completion.
+
 ## December 5, 2026 — Existing hosted email backlog (1.0.5)
 
 The older hosted email inventory was separate from the iMac campaign roster and
