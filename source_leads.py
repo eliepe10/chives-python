@@ -56,17 +56,22 @@ class ApolloEnrichmentError(RuntimeError):
         super().__init__(f"Apollo enrichment returned HTTP {status_code}.")
 
 
-def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_path=None, employer_organization=None):
+def enrich_person(person_id=None, *, name=None, organization_name=None, receipt_path=None, employer_organization=None, authorization=None):
     """Return an Apollo person with a verified work email, or None. One request."""
     if isinstance(person_id, str):
         person_id = person_id.strip()
-    data = fetch_enrichment(person_id, name=name, organization_name=organization_name, receipt_path=receipt_path)
+    data = fetch_enrichment(person_id, name=name, organization_name=organization_name, receipt_path=receipt_path,
+                            authorization=authorization)
     return verified_work_person(data["person"], person_id=person_id, name=name, organization_name=organization_name,
                                 employer_organization=employer_organization)
 
 
-def fetch_enrichment(person_id=None, *, name=None, organization_name=None, receipt_path=None):
+def fetch_enrichment(person_id=None, *, name=None, organization_name=None, receipt_path=None, authorization=None):
     """Archive one provider response; callers apply their saved qualification policy."""
+    from outreach_policy import EmailAuthorization, OutreachBlocked
+    if not isinstance(authorization, EmailAuthorization):
+        raise OutreachBlocked("Use the campaign-aware email workflow; direct paid lookup without authorization is blocked.")
+    authorization.check(person_id, name, organization_name)
     print('DEV: source_leads says: "Preparing enrichment for one candidate."')
     if person_id is not None:
         if not isinstance(person_id, str) or not person_id.strip():

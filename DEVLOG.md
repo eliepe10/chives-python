@@ -1,5 +1,36 @@
 # Development log
 
+## December 5, 2026 — Campaign outreach policy (staged 1.1.0)
+
+Implemented on the isolated `sean-outreach-priority` branch. Nothing from this
+change is deployed or installed, and no existing campaign data or client cards
+were modified. Sean's policy lives in the selected campaign Markdown with an
+explicit policy setting. Shared scoring and universal instructions remain generic;
+weights, mandatory criteria, threshold and numerical qualification are unchanged.
+
+Campaign-enabled structured research and saved leads carry `prioritize`, `review`
+or `hold`, a reader/topic/source/one-sentence reason, personal attribution and
+publication/project evidence. The server derives priority rather than trusting
+the model's proposal. Legacy, missing, stale or malformed evidence requires review
+without automatic research. Company aliases select one primary per campaign;
+other people remain separate alternates. Claims survive restart and prevent
+automatic switching to another contact or payment path.
+
+All local email entry points, including Full Cycle and hosted backlog, check
+current evidence, primary role and campaign policy before a paid attempt or
+budget increment. Raw Apollo helpers require campaign authorization. Sean's
+configured paired-host claim authority also coordinates the legacy hosted worker;
+outages fail closed. Existing verified emails and qualification are preserved
+when outreach is held. The standalone connector carries the exact campaign
+descriptor and complete decision/provenance fields for staged frontend enforcement.
+
+The matching frontend contract is in `OUTREACH-POLICY-INTEGRATION.md`; it was sent
+to the frontend chat with explicit instructions not to deploy or change cards.
+Offline regression checks cover unchanged scoring and unrelated campaigns, all
+priority branches, one primary with retained alternates, every email path,
+legacy/stale evidence, source-helper bypass and shared-claim outages. No live
+provider requests, production jobs, service restart or connector install occurred.
+
 ## December 5, 2026 — Existing hosted email backlog (1.0.5)
 
 The older hosted email inventory was separate from the iMac campaign roster and

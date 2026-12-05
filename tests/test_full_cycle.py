@@ -20,6 +20,7 @@ from chives_api.full_cycle import CAMPAIGN, device
 from test_frontend_workflow import PROJECT, Response
 import source_leads
 import threshold_qual
+from outreach_fixtures import with_outreach
 
 
 def make_person(n):
@@ -49,10 +50,10 @@ class Cases(unittest.TestCase):
         def response(**kwargs):
             original=json.loads(kwargs["input"].split("PROSPECT DATA:\n\n")[-1]);n=int(original['id'],16);self.researched.append(n)
             person=self.people[n];name=person["name"];company=person["organization"]["name"]
-            return Response(dict(prospect_identity=dict(name=name,current_company=company,current_position="Founder",identity_verification_status="verified",identity_evidence=[]),
+            return Response(with_outreach(dict(prospect_identity=dict(name=name,current_company=company,current_position="Founder",identity_verification_status="verified",identity_evidence=[]),
                 criteria_evaluations=[dict(criterion_id=f"C0{i}",status="partially_supported" if n==3 and i==2 else "strongly_supported",
                 assessment="The public source describes the individual.",evidence=[dict(fact=["Led industry research for a decade.","Directs an established multi-person practice.","Authored a series of public teaching modules."][min(i-1,2)],source_url=person["organization"]["website_url"]+"/about")]) for i in range(1,7)],
-                identified_disqualifiers=dict(confirmed=[],unknown=[],not_established=[]),unresolved_information=[],research_completion_status="Complete"))
+                identified_disqualifiers=dict(confirmed=[],unknown=[],not_established=[]),unresolved_information=[],research_completion_status="Complete")))
         model=Mock();model.responses.create.side_effect=response
         stack.enter_context(patch.object(threshold_qual,"init_config",return_value=dict(client=model,campaign_dir=self.folder,model="fixture",tools=[],qualification_logic=self.rules,universal_research_instructions="Evidence.")))
         stack.enter_context(patch.object(source_leads,"search_apollo",side_effect=search))
@@ -83,6 +84,9 @@ class Cases(unittest.TestCase):
             transport("exclude","",{"id":self.people[2]["id"]})
         else:
             def transport(op,key,b):
+                if op == "outreach-claim":
+                    return 200,dict(campaign=b['campaign'],owner=b['owner'],granted=True,
+                                    primary_contact_id=b['contact']['id'],company_key=b['contact']['campaign_company_key'])
                 if op.startswith("goal-"):
                     target=b['target'];baseline,claimed=self.claims.setdefault(b['goal'],(set(self.visible),set()));granted=[]
                     if op=="goal-claim":
@@ -137,6 +141,21 @@ class Cases(unittest.TestCase):
     def test_empty_search_and_zero_limit(self):
         self.pages=[];j=self.run_goal(100);self.assertEqual(j["status"],"paused",j);self.assertIn("exhausted",j["error"]);self.assertEqual(self.looked,[])
         self.assertEqual(self.post(50,email_lookup_limit=0).status_code,422)
+    def test_qualified_resume_only_records_never_start_full_cycle_email(self):
+        model = threshold_qual.init_config.return_value["client"]
+        original = model.responses.create.side_effect
+        def resume_only(**kwargs):
+            response = original(**kwargs)
+            response.content["outreach_evidence_status"] = "resume_only"
+            return response
+        model.responses.create.side_effect = resume_only
+        result = self.run_goal(1)
+        self.assertEqual(result["status"], "paused")
+        self.assertEqual(self.looked, [])
+        self.assertEqual(result["result"]["lookups_attempted"], 0)
+        self.assertGreater(result["result"]["outreach_held"], 0)
+        rows = [json.loads(x) for x in (self.folder / 'leads.jsonl').read_text().splitlines()]
+        self.assertTrue(any(r.get('qualification_status') == 'qualified' and r.get('outreach_priority') == 'review' for r in rows))
     def test_target_and_consent(self):
         for n in (1,10,50,100,500,10**21):self.assertEqual(JobRequest(action="full_cycle",target=n).target,str(n))
         for n in (0,-1,1.5,True,"1e2",""):

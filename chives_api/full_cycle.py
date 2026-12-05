@@ -73,7 +73,7 @@ def full_cycle(worker, job, folder):
         segments={payload["segment"]:segments[payload["segment"]]}
     roster=folder/"leads.jsonl"
     budget=EmailBudget(payload["email_lookup_limit"])
-    counts=dict(sourced=0,added=0,researched=0,qualified=0,verified=0,held=0,skipped=0,search_requests=0)
+    counts=dict(sourced=0,added=0,researched=0,qualified=0,verified=0,held=0,skipped=0,search_requests=0,outreach_held=0)
     visible=0; holds=[]
     def checkpoint(stage, reason=None):
         state={**counts,"target":str(target),"visible_to_sean":visible,"remaining":str(max(0,target-visible)),
@@ -153,7 +153,9 @@ def full_cycle(worker, job, folder):
                 if r.get("qualification_status")!="qualified" or (r.get("qualification") or {}).get("qualification_status")!="qualified":continue
                 counts["qualified"]+=1
                 checkpoint("enriching")
-                if ensure_work_email(folder,r,budget).get("status")=="verified": counts["verified"]+=1
+                email_result = ensure_work_email(folder,r,budget)
+                if email_result.get("status") == "verified": counts["verified"] += 1
+                if email_result.get("status") == "outreach_review": counts["outreach_held"] += 1
                 if budget.blocked: break
             # Never claim delivery locally or purchase the next portion until Hostinger acknowledges.
             checkpoint("confirming_client_visibility")

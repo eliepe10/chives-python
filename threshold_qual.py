@@ -13,6 +13,7 @@ from lead_regulator import get_identifiers, prepare_leads, regulate_leads, save_
 from qualification import load_scoring_rules, score_saved_response
 from research_contract import ResearchResultError, research_schema
 from email_delivery import EmailBudget, ensure_work_email, enrich_saved_qualified
+from outreach_policy import load_policy, FIELDS, PROVENANCE, CONTACT_FIELDS
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -114,7 +115,7 @@ def research_lead(lead, config):
         raise ValueError("A paid research receipt already exists. Review the saved response offline.")
     # Previous model evaluations and scores are outputs, not new research inputs.
     prospect = {key: value for key, value in lead.items()
-                if key not in {"qualification", "qualification_score", "qualification_status"}}
+                if key not in {"qualification", "qualification_score", "qualification_status", *FIELDS, *PROVENANCE, *CONTACT_FIELDS}}
     response_dir = campaign_dir / "research_results"
     response_dir.mkdir(parents=True, exist_ok=True)
     print('DEV: threshold_qual says: "Combining campaign rules and prospect data into a research prompt."')
@@ -130,7 +131,7 @@ def research_lead(lead, config):
         prompt=prompt,
         tools=config["tools"],
         instructions=config["universal_research_instructions"],
-        output_schema=research_schema(rules["criteria"]),
+        output_schema=research_schema(rules["criteria"], load_policy(campaign_dir)),
     )
     print('DEV: threshold_qual says: "Research request complete for this lead."')
     decision = save_and_score_research(response, lead, {**config, "campaign_dir": campaign_dir}, rules=rules)

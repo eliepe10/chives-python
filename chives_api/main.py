@@ -21,7 +21,7 @@ from .settings import Settings, campaign_path, response_path
 from .storage import Conflict, Store
 from .worker import Worker
 
-VERSION = "1.0.5"
+VERSION = "1.1.0"
 
 
 class BodyLimit:
@@ -174,6 +174,7 @@ def create_app(settings=None, *, start_worker=True):
                     if not configured[provider]
                 ],
                 "research_output_contract": "chives_research_v1",
+                "campaign_outreach": True,
                 "email_enrichment": {"configured": enrichment_key_present(), "automatic_after_qualification": True,
                                      "max_lookups_per_job": EmailBudget.from_env().limit}}
 
@@ -200,6 +201,11 @@ def create_app(settings=None, *, start_worker=True):
             return {"campaign": name, "filters": select_filters(segments, segment)}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/api/v1/campaigns/{name}/outreach-policy", dependencies=[Depends(require_session)])
+    def outreach_policy_info(name: str):
+        from outreach_policy import load_policy
+        return {"campaign": name, "outreach_policy": load_policy(folder(name))}
 
     def email_settings_for(name):
         saved = app.state.store.email_settings(name)

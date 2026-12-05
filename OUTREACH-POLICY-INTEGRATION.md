@@ -1,0 +1,189 @@
+# Campaign outreach policy — staged integration contract
+
+This change is staged on `sean-outreach-priority`, not deployed. Do not install
+the connector, migrate production records, reclassify existing cards, or enable
+a hosted gate until a separately authorized deployment. The running iMac and
+Sean's existing cards were not changed while developing or testing this branch.
+
+## Configuration and scoring
+
+`Write_your_book_config/sean_qualification_logic.md` owns Sean's rubric and its
+explicit `Outreach policy` setting and `outreach-policy` JSON block. The generic
+`outreach_policy.py` engine reads the selected campaign's configuration; it does
+not identify clients by name or put Sean's rules into shared instructions.
+Campaigns without an outreach policy retain their existing schema and behavior.
+A declared but broken policy fails closed, rather than silently disabling itself.
+
+The numeric scorer, weights, threshold, mandatory criteria and disqualifiers are
+unchanged. `qualification_status` and `qualification_score` remain separate from
+outreach priority. Future research for an enabled campaign adds the fields below
+to its strict schema. The model's priority is a proposal; the server derives its
+own decision from the evidence. Old or malformed assessments become `review`
+without changing numerical qualification or automatically purchasing research.
+The earlier ten-person comparison is a read-only analytical report, not an
+automatic migration of old research into approved new-format evidence.
+
+## Research and saved-record fields
+
+The eleven assessment fields are:
+
+| Field | Type / values |
+|---|---|
+| `outreach_priority` | `prioritize`, `review`, `hold` |
+| `outreach_reader` | string or null; specific potential reader |
+| `outreach_topic` | string or null; concrete teachable topic |
+| `outreach_source_url` | string or null; public HTTP(S) teaching source |
+| `outreach_reason` | one concise sentence, at most 500 characters |
+| `outreach_evidence_status` | `direct_teaching`, `resume_only`, `partner_attributed`, `unclear` |
+| `outreach_evidence_fact` | string or null; what this person explained/demonstrated/documented |
+| `outreach_evidence_attributed_to` | string or null; exact researched full name |
+| `outreach_publication_status` | `not_established`, `published_same_topic`, `project_status_unclear`, `different_project_evidenced` |
+| `outreach_publication_evidence` | array of `{fact, source_url}` |
+| `outreach_different_project_evidence` | array of `{fact, source_url}` |
+
+A personally attributable teaching source, reader, topic and reason are needed
+for `prioritize`. A résumé, another person's material, unclear attribution or
+unclear book-project status requires `review`. Same-topic published work with
+credible evidence and no different-project evidence requires `hold`. A claimed
+different project needs both publication and different-project sources; conflicting
+claims require review. Missing publication evidence is not proof of no publication.
+Articles and interviews can establish teaching; writing intent is not required.
+
+The saved record also contains:
+
+- `outreach_policy_id`, `outreach_policy_version`, `outreach_policy_sha256`:
+  strings identifying the selected campaign policy.
+- `outreach_research_receipt_sha256`: SHA256 of the original saved provider
+  research receipt; null means missing/unconfirmed and cannot authorize spending.
+- `outreach_assessment_sha256`: deterministic digest binding identity, evidence,
+  policy/receipt provenance and contact selection.
+- `campaign_company_key`: company identity scoped to this campaign.
+- `campaign_contact_role`: `primary` or `alternate`.
+- `campaign_primary_contact_id`: the original record ID of the company primary.
+- `campaign_alternate_contact_ids`: array of retained original contact IDs.
+- `campaign_company_ambiguous`: boolean; true prevents spending.
+
+Alternates are retained as separate records. Company identity uses saved company
+names, organization IDs and independently known domains, never the returned email
+to infer employer identity. Conflicting organization identities/domains require
+review. Selection prefers qualified prioritized contacts, preserves an eligible
+primary, then uses stable ID order. A previous company attempt freezes the primary
+and blocks automatic switching even if another record/path later looks stronger.
+
+## Exact assessment hash
+
+`outreach_policy.assessment_hash` is the reference. Compute SHA256 over UTF-8
+compact JSON with recursively sorted keys, no ASCII escaping and no NaN values:
+
+```text
+{
+  identity: {id, apollo, name, company},
+  ...eleven assessment fields listed above,
+  outreach_policy_id, outreach_policy_version, outreach_policy_sha256,
+  outreach_research_receipt_sha256,
+  campaign_company_key, campaign_contact_role, campaign_primary_contact_id,
+  campaign_alternate_contact_ids, campaign_company_ambiguous
+}
+```
+
+Include every named key; use null for a missing value. There are **11 assessment,
+4 provenance and 5 contact-selection fields**. The digest does not include itself.
+`id` is the original record ID as a string. `apollo` uses `apollo_id`, `apollo`,
+`person_id`, or a 24-hex original ID in that order; otherwise null. Name/company
+come from the saved research identity, falling back to the canonical record.
+Hash equality detects staleness; it is not a substitute for validating saved
+evidence or authenticating the canonical record.
+
+## Gates before paid lookup
+
+For an enabled campaign require all of:
+
+1. Existing qualification is `qualified` and existing suppression checks pass.
+2. Priority re-derived from matching saved evidence is `prioritize`.
+3. This is the unambiguous company `primary`, and primary ID equals record ID.
+4. Current policy metadata, receipt hash and assessment hash match.
+5. Both local and configured shared company claims authorize this owner.
+
+`ensure_work_email` enforces this for CLI research/automatic email, CLI catch-up,
+API research, API email-only jobs and Full Cycle. It reloads original receipts
+and retains scores, addresses and qualification decisions when outreach is held.
+The hosted-backlog worker applies the same gate to canonical host reservations
+before persisting a paid attempt or consuming a lookup budget. Missing metadata
+cannot fall back to the old permissive behavior. Raw `fetch_enrichment` and
+`enrich_person` require a fresh campaign authorization; unscoped direct calls are
+blocked before constructing an Apollo connection. Legacy callers should use the
+campaign-aware workflow rather than making a raw paid request.
+
+A campaign lock serializes local paid paths. A private local ledger under
+`research_results/outreach_company_claims.json` preserves company claims across
+restarts, reordered/imported rosters, removed primaries and local/backlog paths.
+Sean's configuration additionally requires `company_claim_authority: paired_host`
+so the older hosted worker must participate in the same central claim before
+spending. An unreachable claim authority pauses further paid work. Company claims
+must not expire or be reset merely because a provider result is unknown.
+
+## Paired frontend protocol
+
+- Authenticated API `/api/v1/campaigns/{campaign}/outreach-policy` returns
+  `{campaign, outreach_policy}`. Paired command `outreach-policy` reads it.
+- API capability `campaign_outreach` and connector capability
+  `connector_campaign_outreach` indicate this contract.
+- Connector compact rows carry all assessment, provenance and contact fields.
+- `sean-begin` and `email-open` carry
+  `outreach_policy: {id, version, sha256}`. Descriptor parsing in the standalone
+  connector reads campaign metadata only; it does not make priority decisions.
+- A canonical `email-next` reservation includes `qualification_status: qualified`,
+  existing identity fields and the complete assessment/provenance/contact fields.
+  Python re-derives the priority and verifies its hash, policy, role and identity.
+
+Before every new paid local/backlog lookup, POST paired endpoint
+`/api/python-device/outreach-claim`:
+
+```text
+{
+  campaign,
+  policy: {id, version, sha256},
+  owner: "local:<original local ID>" | "backlog:<original hosted ID>",
+  contact: <canonical connector compact row>,
+  company_aliases: ["name:...", "domain:...", "org:..."],
+  person_aliases: ["record:...", "apollo:...", "name:..."]
+}
+```
+
+Response:
+
+```text
+{campaign, owner, granted: boolean, primary_contact_id, company_key}
+```
+
+The host independently derives aliases from canonical data, checks the policy,
+qualification, priority, original identity, suppression and primary role, and
+claims atomically in a table shared by its legacy worker and backlog worker.
+Backlog ownership must match its canonical reservation. Do not trust browser
+flags or supplied aliases alone. An existing same-owner claim is idempotent;
+a different owner/contact/path is denied even for a duplicate of the same person.
+Historical hosted attempts must be considered when seeding these claims, without
+modifying existing cards. A denial holds the contact; invalid acknowledgement or
+host outage pauses the job before additional provider work. Python requires an
+acknowledgement of the exact campaign, owner and primary ID before spending.
+
+Keep existing client cards intact. Apply the new policy prospectively to paid
+lookups and new assignments; do not let missing new fields withdraw or mutate
+already visible cards. Old paid receipts may be acknowledged/replayed without
+another lookup, using the existing identity, suppression and assignment checks.
+
+## Offline validation
+
+Run from the isolated checkout with an installed project environment:
+
+```bash
+/Users/emersonliepe/Chives/chives-python/.venv/bin/python -B -m unittest discover -s tests
+```
+
+The fixture harness blocks real socket connections. Tests cover all priority
+branches, publication ambiguity, partner attribution, required reader/source,
+unchanged numeric decisions and other campaigns, legacy/malformed receipts,
+primary/alternate retention, persistent cross-path claims, central outages,
+direct helper bypass, Full Cycle, hosted backlog, CLI and API email paths,
+structured output, compact transfer, descriptor/hash agreement and read-only
+score preview. No production configuration, cards or provider jobs are used.

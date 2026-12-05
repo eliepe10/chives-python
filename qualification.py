@@ -283,7 +283,17 @@ def score_saved_response(campaign_dir, leads, response_path, lead_id=None, *, ru
             raise ValueError("The held receipt has changed. The qualification was not updated.")
         updated[index].pop("research_hold", None)
     if preview:
+        from outreach_policy import load_policy, refresh, FIELDS, PROVENANCE, CONTACT_FIELDS
+        policy = load_policy(campaign_dir)
+        if policy:
+            refresh(campaign_dir, updated, policy)
+            return {**decision, **{k: updated[index].get(k) for k in (*FIELDS, *PROVENANCE, *CONTACT_FIELDS)}}
         return decision
+    from outreach_policy import refresh, load_policy, FIELDS, PROVENANCE, CONTACT_FIELDS
+    policy = load_policy(campaign_dir)
+    refresh(campaign_dir, updated, policy)
+    if policy:
+        decision = {**decision, **{k: updated[index].get(k) for k in (*FIELDS, *PROVENANCE, *CONTACT_FIELDS)}}
     save_leads(campaign_dir / "leads.jsonl", updated)
     print(f'DEV: qualification says: "Saved {lead_name}: {decision["score"]:g}/{decision["maximum_score"]:g}, {decision["qualification_status"]}."')
     return decision
