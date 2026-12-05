@@ -1,5 +1,21 @@
 # Development log
 
+## December 5, 2026 — Full Cycle delivery targets (1.0.3)
+
+Full Cycle accepts the desired number of new qualified people with verified individual work emails visible in Sean’s workspace. It pages through configured Apollo searches, checks suppressions, reuses saved research, enriches after qualification and reconciles against hosted assignment receipts. The stored campaign email limit applies across the entire goal. Duplicates, pre-existing cards, research holds and failed email checks receive no delivery credit. Provider errors, budget exhaustion and search depletion retain the partial count. The hosted console checks both worker and connector capabilities.
+
+The integration test connects the API, worker, connector, qualification scorer, email validator and the hosted SQLite assignment and client-view code with synthetic provider responses. It also exercises repeated starts, missing confirmation, budget exhaustion, and source exhaustion. These are offline tests. They do not represent live deliveries.
+
+## December 5, 2026 — Isolate unscorable research receipts (1.0.3)
+
+One completed but malformed response used to fail the entire job and leave its input pending for another paid request. The worker and CLI now attach a private hold to the original input record before continuing with other selected people. Failed validation cannot qualify the person or initiate a new email lookup. Filesystem errors, ambiguous input identity, cancellation and provider/account errors still stop the affected workflow. A mixed job reports how many were scored and held. A batch in which every receipt fails validation remains visibly failed. Stored evidence and raw receipts are retained.
+
+Older receipts can be scored offline when the original data states an unambiguous fact and source. The compatibility reader recognizes legacy field names and completion objects. It rejects ambiguous parallel fact and URL lists. Current campaign rules, matching, suppression, verified-email and assignment checks are unchanged. The receipt fix alone does not require a new connector or hosted dashboard. Full Cycle requires both.
+
+For private historical review, run `python review_saved_research.py CAMPAIGN_FOLDER PATH_TO_RECEIPT`. To preview the existing deterministic scorer without changing the roster, run `python threshold_qual.py --campaign CAMPAIGN_FOLDER --score-response PATH_TO_RECEIPT --preview-score`. Neither command uses a provider. API startup checks saved failed-job receipts. Unscorable research is bound to a pending lead only on a unique full-name and employer match and any recorded target ID must agree. It never promotes a historical lead or changes an existing decision. Ambiguous identities remain for operator review. The original failed job and receipt are retained.
+
+Regression checks used one malformed response followed by four valid responses, held-lead retry prevention, before/after receipt hashes, exact identity requirements and replay of historical receipts. The original private receipt was also read with providers disabled. No production jobs or outreach were started. Git publication does not install or restart the iMac API.
+
 ## December 5, 2026 — Runtime activation and hosted dashboard deployment
 
 - The owner approved coordination with the separate Chives Frontend chat. The

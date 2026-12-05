@@ -1,5 +1,6 @@
 from pathlib import Path
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -8,7 +9,7 @@ from uuid import uuid4
 from campaigns import (
     add_campaign_arguments, print_campaigns, qualification_logic_path, resolve_campaign,
 )
-from lead_regulator import prepare_leads, regulate_leads
+from lead_regulator import get_identifiers, prepare_leads, regulate_leads, save_leads
 from qualification import load_scoring_rules, score_saved_response
 from research_contract import ResearchResultError, research_schema
 from email_delivery import EmailBudget, ensure_work_email, enrich_saved_qualified
@@ -109,6 +110,8 @@ def research_lead(lead, config):
     if Path(rules["rules_path"]).read_text(encoding="utf-8") != config["qualification_logic"]:
         raise ValueError("Campaign rules changed. Call init_config again before researching.")
     lead = prepared[0]
+    if lead.get("research_hold"):
+        raise ValueError("A paid research receipt already exists. Review the saved response offline.")
     # Previous model evaluations and scores are outputs, not new research inputs.
     prospect = {key: value for key, value in lead.items()
                 if key not in {"qualification", "qualification_score", "qualification_status"}}
@@ -158,6 +161,17 @@ def save_and_score_research(response, lead, config, *, rules):
             campaign_dir, current_leads, response_path, lead_id=lead_id, rules=rules,
         )
     except ValueError as exc:
+        # Bind the private hold to the actual request input, never the model's claimed identity.
+        ids = get_identifiers(lead)
+        matches = [r for r in current_leads if ids & get_identifiers(r)]
+        if len(matches) != 1:
+            raise RuntimeError("Cannot safely bind the saved receipt to one input lead; batch stopped.") from exc
+        record = matches[0]
+        record["research_hold"] = {"response_file": str(response_path.relative_to(campaign_dir)),
+                                   "sha256": hashlib.sha256(response_path.read_bytes()).hexdigest()}
+        if record.get("qualification_status", "pending") == "pending":
+            record["qualification_status"] = "needs_review"
+        save_leads(campaign_dir / "leads.jsonl", current_leads)
         raise ResearchResultError(str(exc), str(response_path.relative_to(campaign_dir))) from exc
     print(f'DEV: threshold_qual says: "Research, scoring and saving complete: {decision["qualification_status"]}."')
     return decision
@@ -172,10 +186,12 @@ def select_research_leads(leads, limit=1, lead_id=None):
             str(lead.get(key)) == str(lead_id) for key in ("id", "apollo_id")
             if lead.get(key) is not None
         )]
+        if any(r.get("research_hold") for r in candidates):
+            raise ValueError("This lead already has a saved receipt awaiting offline review.")
         if len(candidates) != 1:
             raise ValueError("Lead ID must match exactly one campaign lead.")
     else:
-        candidates = [lead for lead in leads if lead.get("qualification_status") == "pending"]
+        candidates = [lead for lead in leads if lead.get("qualification_status") == "pending" and not lead.get("research_hold")]
     return candidates[:limit]
 
 
@@ -185,9 +201,12 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--research", action="store_true", help="Make live model requests, then automatically score and save each result")
     mode.add_argument("--score-response", metavar="FILE", help="Score a saved research result locally, without API calls")
+    parser.add_argument("--preview-score", action="store_true", help="Validate and score the saved response without writing anything")
     parser.add_argument("--limit", type=int, default=1, help="Maximum pending leads to research (default: 1)")
     parser.add_argument("--lead-id", help="Select one specific lead for research or saved-response scoring")
     args = parser.parse_args()
+    if args.preview_score and not args.score_response:
+        parser.error("--preview-score requires --score-response")
     if args.lead_id and not (args.score_response or args.research):
         parser.error("--lead-id requires --research or --score-response")
     if args.limit < 1:
@@ -198,18 +217,21 @@ def main():
         return
     campaign_dir = resolve_campaign(args.campaign, base_dir=BASE_DIR)
     lead_path = campaign_dir / "leads.jsonl"
+    if args.score_response:
+        response_path = Path(args.score_response).expanduser()
+        if not response_path.is_absolute():
+            in_campaign = campaign_dir / response_path
+            response_path = in_campaign if in_campaign.is_file() else BASE_DIR / response_path
+        decision = score_saved_response(campaign_dir, load_leads(path=lead_path), response_path,
+                                        lead_id=args.lead_id, preview=args.preview_score)
+        print(f"{'Preview only' if args.preview_score else 'Saved'}: {decision['qualification_status']}")
+        return
     print('DEV: threshold_qual says: "Automatic lead cleanup is starting. The regulator has the wheel!"')
     report = regulate_leads(lead_path)
     leads = load_leads(path=lead_path)
     print(f'DEV: threshold_qual says: "Campaign: {campaign_dir.name}"')
     print(f'DEV: threshold_qual says: "Loaded {len(leads)} leads."')
     print(f'DEV: threshold_qual says: "Cleanup saved: {report["duplicates_removed"]} duplicate(s) merged; {report["invalid_leads"]} invalid record(s) archived."')
-    if args.score_response:
-        response_path = Path(args.score_response).expanduser()
-        if not response_path.is_absolute():
-            in_campaign = campaign_dir / response_path
-            response_path = in_campaign if in_campaign.is_file() else BASE_DIR / response_path
-        score_saved_response(campaign_dir, leads, response_path, lead_id=args.lead_id)
     if args.research:
         from dotenv import load_dotenv
         load_dotenv(BASE_DIR / ".env")
@@ -222,11 +244,19 @@ def main():
         from openai import OpenAIError
         try:
             config = init_config(campaign_dir)
+            held = []
             for number, lead in enumerate(selected, start=1):
                 print(f'DEV: threshold_qual says: "Processing lead {number} of {len(selected)}."')
-                research_lead(lead, config)
+                try:
+                    research_lead(lead, config)
+                except ResearchResultError as exc:
+                    held.append(str(exc))
+                    print(exc, file=sys.stderr)
+                    continue
                 if config.get("email_budget") and config["email_budget"].blocked:
                     raise RuntimeError(config["email_budget"].blocked + " Saved research is preserved; no further provider requests were sent.")
+            if held:
+                raise RuntimeError(f"{len(held)} saved research result(s) need offline review. No automatic paid retry.")
             enrich_saved_qualified(campaign_dir, config.get("email_budget", EmailBudget(0)),
                                    exclude={lead.get("id") or lead.get("apollo_id") for lead in selected},
                                    max_records=max(0, args.limit - config.get("email_budget", EmailBudget(0)).used))
