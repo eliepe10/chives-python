@@ -1,0 +1,7 @@
+# Principal installed dependencies; not a complete deployment lock file.
+openai==3.63.0
+python-dotenv==1.2.4
+fastapi==0.165.1
+uvicorn==0.55.0
+pydantic==2.14.4
+httpx==0.29.0

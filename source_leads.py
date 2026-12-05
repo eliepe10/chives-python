@@ -1,0 +1,179 @@
+"""Preview campaign filters by default; use --live to search and merge campaign leads.jsonl."""
+
+import argparse
+import json
+import os
+import sys
+from http.client import HTTPSConnection, HTTPException
+from urllib.parse import urlencode
+
+from campaigns import add_campaign_arguments, load_filters, print_campaigns, resolve_campaign
+from lead_regulator import load_leads as load_existing_leads, regulate_leads
+
+HOST = "api.apollo.io"
+PATH = "/api/v1/mixed_people/api_search"
+
+
+def search_apollo(filters, *, page=1, per_page=10):
+    """Fetch one page of discovery candidates. No enrichment or dashboard writes."""
+    print(f'DEV: source_leads says: "Preparing Apollo search: page {page}, up to {per_page} candidates."')
+    key = os.environ.get("APOLLO_API_KEY", "").strip()
+    if not key:
+        raise ValueError("Set APOLLO_API_KEY in your terminal before using --live.")
+    if not 1 <= per_page <= 100 or not 1 <= page <= 500:
+        raise ValueError("Use page 1–500 and per_page 1–100.")
+
+    query = urlencode({**filters, "page": page, "per_page": per_page}, doseq=True)
+    conn = HTTPSConnection(HOST, timeout=20)
+    try:
+        conn.request("POST", f"{PATH}?{query}", body=b"",
+                     headers={"X-Api-Key": key, "Accept": "application/json"})
+        response = conn.getresponse()
+        print(f'DEV: source_leads says: "Apollo search returned HTTP {response.status}."')
+        if response.status == 429:
+            delay = response.getheader("Retry-After", "unspecified")
+            raise RuntimeError(f"Apollo rate limited this request. Retry-After: {delay}.")
+        if response.status != 200:
+            raise RuntimeError(f"Apollo returned HTTP {response.status}.")
+        data = json.load(response)
+        if not isinstance(data, dict) or not isinstance(data.get("people"), list):
+            raise ValueError("Apollo returned an unexpected response (missing people list).")
+        print(f'DEV: source_leads says: "Search returned {len(data["people"])} candidate(s)."')
+        return data["people"]
+    finally:
+        conn.close()
+        print('DEV: source_leads says: "Search connection closed."')
+
+def enrich_person(person_id):
+    """Return an Apollo person with a verified work email, or None. One request."""
+    import re
+    from urllib.parse import urlsplit
+
+    print('DEV: source_leads says: "Preparing enrichment for one candidate."')
+    if not isinstance(person_id, str) or not person_id.strip():
+        raise ValueError("Provide a person ID from Apollo People Search.")
+    person_id = person_id.strip()
+    key = os.environ.get("APOLLO_ENRICHMENT_API_KEY", "").strip()
+    if not key:
+        raise ValueError("Set APOLLO_ENRICHMENT_API_KEY in this terminal.")
+
+    conn = HTTPSConnection(HOST, timeout=20)
+    try:
+        path = "/api/v1/people/match?" + urlencode({"id": person_id})
+        conn.request("POST", path, body=b"",
+                     headers={"X-Api-Key": key, "Accept": "application/json"})
+        response = conn.getresponse()
+        print(f'DEV: source_leads says: "Apollo enrichment returned HTTP {response.status}."')
+        if response.status == 429:
+            delay = response.getheader("Retry-After", "unspecified")
+            raise RuntimeError(f"Apollo rate limited enrichment. Retry-After: {delay}.")
+        if response.status != 200:
+            raise RuntimeError(f"Apollo enrichment returned HTTP {response.status}.")
+        data = json.load(response)
+    finally:
+        conn.close()
+        print('DEV: source_leads says: "Enrichment connection closed."')
+
+    if not isinstance(data, dict) or "person" not in data:
+        raise ValueError("Unexpected Apollo enrichment response.")
+    person = data["person"]
+    if person is None:
+        print('DEV: source_leads says: "No enrichment match. Skipping this candidate."')
+        return None
+    if not isinstance(person, dict):
+        raise ValueError("Unexpected Apollo person format.")
+    if person.get("match_confidence") == "none":
+        print('DEV: source_leads says: "Match confidence is none. Skipping this candidate."')
+        return None
+    if person.get("id") != person_id:
+        raise ValueError("Apollo did not confirm the requested person's ID.")
+
+    if person.get("email_unsubscribed") or person.get("email_domain_catchall") is True:
+        print('DEV: source_leads says: "Email is unsubscribed or catch-all. Skipping this candidate."')
+        return None
+    email = (person.get("email") or "").strip()
+    if person.get("email_status") != "verified" or email.count("@") != 1:
+        print('DEV: source_leads says: "A verified email was not available. Skipping this candidate."')
+        return None
+    local, host = email.lower().split("@")
+    org = person.get("organization") or {}
+    domain = org.get("primary_domain") or urlsplit(org.get("website_url") or "").hostname
+    domain = (domain or "").lower().strip().removeprefix("www.").rstrip(".")
+    if not domain or not (host == domain or host.endswith("." + domain)):
+        print('DEV: source_leads says: "Email does not match the employer domain. Skipping this candidate."')
+        return None
+    if not re.fullmatch(r"[a-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}", local):
+        print('DEV: source_leads says: "Email mailbox format failed validation."')
+        return None
+    if local.startswith(".") or local.endswith(".") or ".." in local:
+        print('DEV: source_leads says: "Email mailbox contains invalid dots."')
+        return None
+    if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host):
+        print('DEV: source_leads says: "Email domain format failed validation."')
+        return None
+
+    shared = set(("info office hello sales support admin contact team staff help jobs careers billing "
+                  "accounts marketing hr press media reception service booking bookings general mail "
+                  "helpdesk frontdesk customerservice inquiries enquiries privacy abuse webmaster "
+                  "postmaster recruiting legal accounting payroll orders partnerships operations").split())
+    mailbox = local.partition("+")[0]
+    if (re.split(r"[._-]", mailbox)[0] in shared or re.sub(r"[._-]", "", mailbox) in shared or
+            re.sub(r"[._-]", "", mailbox) in {"noreply", "donotreply", "emailnotunlocked"}):
+        print('DEV: source_leads says: "Shared or placeholder mailbox detected. Skipping it."')
+        return None
+
+    personal_hosts = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com",
+                      "live.com", "yahoo.com", "icloud.com", "aol.com", "proton.me",
+                      "protonmail.com", "me.com", "msn.com", "mail.com"}
+    if domain in personal_hosts or any(isinstance(e, str) and e.strip().lower() == email.lower()
+                                       for e in (person.get("personal_emails") or [])):
+        print('DEV: source_leads says: "Personal email detected. Skipping it."')
+        return None
+    print('DEV: source_leads says: "Candidate passed the verified work-email checks."')
+    return {**person, "email": email}
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_campaign_arguments(parser)
+    parser.add_argument("--live", action="store_true", help="Send one search to Apollo")
+    parser.add_argument(
+        "--per-page", type=int, default=10, metavar="N",
+        help="Candidates to request, from 1 to 100 (default: 10)",
+    )
+    args = parser.parse_args()
+    print('DEV: source_leads says: "Starting up. Let the lead parade begin!"')
+    if args.list_campaigns:
+        print_campaigns()
+        return
+    if not 1 <= args.per_page <= 100:
+        parser.error("--per-page must be between 1 and 100")
+    campaign_dir = resolve_campaign(args.campaign)
+    filters = load_filters(campaign_dir)
+    output_path = campaign_dir / "leads.jsonl"
+    print(f'DEV: source_leads says: "Campaign: {campaign_dir.name}"')
+    if not args.live:
+        print('DEV: source_leads says: "Preview only. No request sent."')
+        print(f'DEV: source_leads says: "Selected filters: {json.dumps(filters)}"')
+        print(f'DEV: source_leads says: "Page size: {args.per_page}. Live output: {output_path} (merges with existing leads)."')
+        return
+
+    load_existing_leads(output_path)
+    print('DEV: source_leads says: "Live mode selected. Sending one Apollo search."')
+    people = search_apollo(filters, per_page=args.per_page)
+    print('DEV: source_leads says: "Handing the incoming batch to the lead regulator."')
+    report = regulate_leads(output_path, incoming_leads=people)
+    print(f'DEV: source_leads says: "Found {len(people)} people on this page."')
+    print(f'DEV: source_leads says: "Saved {report["final_leads"]} total campaign leads to {output_path}."')
+    # Your sourcing logic starts here. A search result is only a candidate.
+    for person in people:
+        if not isinstance(person, dict):
+            continue
+        print(f'DEV: source_leads says: "Candidate: {person.get("id")} | {person.get("first_name")} | {person.get("title")}"')
+    print('DEV: source_leads says: "Sourcing finished. Batch safely parked."')
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, RuntimeError, OSError, HTTPException) as exc:
+        sys.exit(f'DEV: source_leads says: "Stopped: {exc}"')

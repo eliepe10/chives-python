@@ -1,0 +1,48 @@
+# Credentials and private keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets.json
+
+# Local environment, editor state, and Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vscode/
+.DS_Store
+
+# Leads, responses, qualification results, and backups are runtime data.
+*.jsonl
+**/leads*.json
+**/leads*.csv
+**/leads*.tsv
+**/leads*.xlsx
+**/prospects*.json
+**/contacts*.csv
+**/research_results/
+**/research_test*
+**/response_*.json
+**/qualification_results*
+*.bak
+*.tmp
+
+# API sessions, jobs, and local persistence
+.chives/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+
+# Generated packages and scratch files
+work/
+outputs/
+dist/
+build/
+*.egg-info/
