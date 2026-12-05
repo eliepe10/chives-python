@@ -28,11 +28,21 @@ class ConnectionTests(unittest.TestCase):
         calls = self.conn.request.call_args_list
         self.assertEqual([c.args[:2] for c in calls], [
             ("GET", "/workflows?locationId=fixture"), ("POST", "/contacts/search"),
-            ("GET", "/emails/stats/location/fixture/workflow-campaigns/promo")])
+            ("GET", "/emails/locations/fixture/campaigns/stats/workflow-campaigns/promo")])
         self.assertEqual(json.loads(calls[1].args[2])["pageLimit"], 1)
-        for call in calls:
+        for call, version in zip(calls, ("2021-07-28", "2021-07-28", "v3")):
             headers = call.kwargs.get("headers") or call.args[3]
-            self.assertEqual(headers["Version"], "2021-07-28")
+            self.assertEqual(headers["Version"], version)
+
+    def test_stats_unauthorized_preserves_read_checks_and_blocks_success(self):
+        self.conn.getresponse.side_effect = [
+            Mock(status=200, read=Mock(return_value=b'{"workflows":[{"id":"promo"}]}')),
+            Mock(status=200, read=Mock(return_value=b'{"contacts":[]}')),
+            Mock(status=401),
+        ]
+        self.assertEqual(ghl.check(), {"workflows": "ok", "contacts": "ok", "workflow_count": 1,
+                                      "statistics": "http_401", "ok": False})
+        self.assertEqual(self.conn.request.call_count, 3)
 
     def test_workflow_404_retries_once_with_trailing_slash(self):
         self.conn.getresponse.side_effect = [Mock(status=404), Mock(status=200, read=Mock(

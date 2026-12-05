@@ -10,9 +10,9 @@ CAMPAIGN = "Write_your_book_config"
 HOST = "services.leadconnectorhq.com"
 
 
-def _request(token, path, search=None):
+def _request(token, path, search=None, *, version="2021-07-28"):
     # The only POST is a contact search. Never follow redirects with a token.
-    headers = {"Authorization": "Bearer " + token, "Version": "2021-07-28", "Accept": "application/json"}
+    headers = {"Authorization": "Bearer " + token, "Version": version, "Accept": "application/json"}
     conn = HTTPSConnection(HOST, timeout=8)
     try:
         if search is None:
@@ -69,7 +69,11 @@ def check():
         if not any(x.get("id") == workflow for x in flows):
             result["statistics"] = "workflow_not_found"
         else:
-            state, data = _request(token, f"/emails/stats/location/{loc}/workflow-campaigns/{workflow}")
+            # The dated stats route requires a different permission (emails/schedule.readonly).
+            state, data = _request(
+                token, f"/emails/locations/{loc}/campaigns/stats/workflow-campaigns/{workflow}",
+                version="v3",
+            )
             result["statistics"] = state
             if state == "ok" and (data.get("sourceId") != workflow or data.get("locationId") != loc
                                   or data.get("source") != "workflow-campaigns"
